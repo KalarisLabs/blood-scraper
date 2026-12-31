@@ -14,6 +14,8 @@ pub struct Reading {
     pub title: str = ""
     pub markdown: str = ""
     pub hidden: u64 = 0
+    pub blocks: Vec<Block> = []
+    pub links: Vec<Link> = []
     /// Earlier and later steps, for the report.
     pub trail: Vec<str> = []
 }
@@ -42,13 +44,20 @@ pub fn assess(c: Capture) -> Reading {
     }
     let kind = std.text.ascii_lower_str(c.content_type)
     let plain = kind.starts_with("text/plain") || kind.starts_with("text/markdown") || kind.contains("json")
-    if plain { return Reading { markdown: std.text.from_utf8_lossy(c.body), ..blank } }
+    if plain {
+        let text = std.text.from_utf8_lossy(c.body)
+        let blocks: Vec<Block> = []
+        for part in text.split("\n\n") {
+            if !part.trim().is_empty() { blocks.push(Block { kind: .Paragraph, trail: "", markdown: part.clone(), origins: [] }) }
+        }
+        return Reading { markdown: move text, blocks: move blocks, ..blank }
+    }
     if !(kind.is_empty() || kind.contains("html") || kind.contains("xml")) {
         return Reading { verdict: .Error(.Format), reason: "cannot read ${c.content_type}", ..blank }
     }
     let page = extract(c.body, c.url) catch { _ => return Reading { verdict: .Error(.Format), reason: "the HTML is too large or too deep", ..blank } }
     let j = judge_page(page.signals, c.step == .Render)
-    Reading { verdict: j.verdict, reason: j.reason.clone(), title: page.signals.title.clone(), markdown: page.markdown.clone(), hidden: page.hidden, ..blank }
+    Reading { verdict: j.verdict, reason: j.reason.clone(), title: page.signals.title.clone(), markdown: page.markdown.clone(), hidden: page.hidden, blocks: page.doc.blocks.clone(), links: page.doc.links.clone(), ..blank }
 }
 
 /// Read one page, climbing steps until [[next_step]] stops.
@@ -136,7 +145,7 @@ pub fn report(r: Reading, path: Option<str>, cap: u64) -> str {
     b.into_str_lossy()
 }
 
-priv const USAGE: str = "usage: blood-scraper read [--no-browser] URL...\n       blood-scraper doctor\n       blood-scraper version"
+priv const USAGE: str = "usage: blood-scraper read [--no-browser] URL...\n       blood-scraper crawl [--goal WORDS] [--max-pages N] [--max-depth N] [--path /PREFIX] [--any-host] [--delay MS] [--fresh] [--no-browser] URL\n       blood-scraper doctor\n       blood-scraper version"
 
 priv fn doctor(setup: Setup) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, http.Client } fails { std.sys.IoError } {
     let net: Result<Capture, Failure> = try capture_http("https://example.com", setup)
@@ -166,6 +175,141 @@ priv fn extract_stdin() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     0
 }
 
+/// What `crawl` was asked to do. `dir` in the plan is still empty.
+pub struct CrawlArgs {
+    pub plan: CrawlPlan
+    pub fresh: bool = false
+}
+
+/// Pages read when the agent does not say. Enough for a section of a site, and over in about a minute.
+priv const DEFAULT_PAGES: u64 = 50
+priv const MAX_PAGES: u64 = 10_000
+priv const DEFAULT_DELAY_MS: u64 = 300
+priv const MIN_DELAY_MS: u64 = 100
+
+/// Read the arguments after `crawl`, or say what is wrong with them.
+pub fn crawl_args(args: [str]) -> Result<CrawlArgs, str> {
+    let limits = CrawlLimits { max_pages: DEFAULT_PAGES, delay_ms: DEFAULT_DELAY_MS, patience: 0 }
+    let out = CrawlArgs { plan: CrawlPlan { seed: "", limits: limits, allow: Permissions {}, dir: "" } }
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        i += 1
+        match a {
+            "--any-host" => out.plan.any_host = true,
+            "--no-browser" => out.plan.allow.render = false,
+            "--fresh" => out.fresh = true,
+            "--goal" | "--path" | "--max-pages" | "--max-depth" | "--delay" => {
+                if i >= args.len() { return .Err("$a needs a value") }
+                let value = args[i]
+                i += 1
+                match a {
+                    "--goal" => {
+                        out.plan.goal = value.trim()
+                        out.plan.limits.patience = 20
+                    },
+                    "--path" => out.plan.path_prefix = value.clone(),
+                    _ => {
+                        let n = std.num.parse_u64(value) catch { _ => return .Err("$a needs a whole number, not $value") }
+                        match a {
+                            "--max-pages" => {
+                                if n == 0 || n > MAX_PAGES { return .Err("--max-pages goes from 1 to $MAX_PAGES") }
+                                out.plan.limits.max_pages = n
+                            },
+                            "--max-depth" => out.plan.limits.max_depth = n,
+                            _ => {
+                                if n < MIN_DELAY_MS { return .Err("--delay is in milliseconds and at least $MIN_DELAY_MS") }
+                                out.plan.limits.delay_ms = n
+                                out.plan.limits.max_delay_ms = std.num.max(n, out.plan.limits.max_delay_ms)
+                            },
+                        }
+                    },
+                }
+            },
+            _ => {
+                let .Some(url) = clean_url(a) else { return .Err("not a URL: $a") }
+                if !out.plan.seed.is_empty() { return .Err("crawl starts from one URL") }
+                out.plan.seed = move url
+            },
+        }
+    }
+    if out.plan.seed.is_empty() { return .Err("crawl needs a URL") }
+    .Ok(move out)
+}
+
+/// The directory name of a crawl. The same start, goal and scope give the same one, so repeating a
+/// command goes on with its crawl. Limits are left out: raising them continues it too.
+priv fn crawl_name(p: CrawlPlan) -> str {
+    let key = "${p.seed}\n${p.goal}\n${p.path_prefix}\n${p.any_host}"
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key))[0..6])
+}
+
+priv fn crawl_problem(e: CrawlRunError) -> str {
+    match e {
+        .Seed { reason } => "cannot start: $reason",
+        .Save { reason } => reason.clone(),
+        .Journal(.Locked) => "this crawl is already running in another process",
+        .Journal(.Corrupt { line }) => "the crawl's journal is damaged at line $line, use --fresh to start again",
+        .Journal(.Mismatch { reason }) => "$reason, use --fresh to start again",
+        .Journal(.BadSeed) => "the start page is outside --path, or its URL cannot be crawled",
+        .Journal(.Io { reason }) => reason.clone(),
+    }
+}
+
+/// An unused directory next to `dir`, for --fresh. The earlier crawl is kept.
+priv fn fresh_dir(dir: str) -> str needs { std.sys.Fs } {
+    let n: u64 = 2
+    while std.sys.Fs.exists("$dir-$n") ?? true { n += 1 }
+    "$dir-$n"
+}
+
+/// The latest directory of this crawl: `dir`, or the highest `dir-n` that --fresh made.
+priv fn latest_dir(dir: str) -> str needs { std.sys.Fs } {
+    let n: u64 = 2
+    let last = dir.clone()
+    while std.sys.Fs.exists("$dir-$n") ?? false {
+        last = "$dir-$n"
+        n += 1
+    }
+    last
+}
+
+/// Run a parsed `crawl` command. `root` is scratch space.
+priv fn crawl_command(move args: CrawlArgs, root: str) -> u8
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+{
+    let CrawlArgs { plan, fresh } = move args
+    let base = std.path.join(cache_dir(), "crawls/${crawl_name(plan)}")
+    let used = std.sys.Fs.exists(base) ?? false
+    plan.dir = if fresh && used { fresh_dir(base) } else { latest_dir(base) }
+    let setups: Vec<Setup> = []
+    let proxy = proxy_set()
+    let browser = find_browser()
+    // One host is never asked twice at once, so only a crawl of many hosts can use more than one.
+    let parallel = if plan.any_host { CRAWL_PARALLEL } else { 1 }
+    let made: Result<(), std.sys.IoError> = try {
+        std.sys.Fs.make_dir_all(std.path.join(plan.dir, "pages"))?
+        for i in 0..parallel {
+            let dir = std.path.join(root, "$i")
+            std.sys.Fs.make_dir_all(dir)?
+            setups.push(Setup { proxy: proxy, browser: browser.clone(), dir: dir })
+        }
+    }
+    if made.is_err() {
+        std.sys.Stdio.eprintln("cannot write to ${plan.dir}")
+        return 1
+    }
+    let done: Result<CrawlReport, CrawlRunError> = try run_crawl(plan, setups)
+    match done {
+        .Err(e) => {
+            std.sys.Stdio.eprintln(crawl_problem(e))
+            return 1
+        },
+        .Ok(r) => std.sys.Stdio.write_out(report_crawl(plan, r, OUTPUT_CAP)) catch { _ => return 1 },
+    }
+    0
+}
+
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     let command = args.get(0) ?? ""
@@ -174,13 +318,24 @@ pub fn main() -> u8 needs { std.sys.Host } {
         return 0
     }
     if command == "extract-stdin" { return extract_stdin() }
-    if command != "read" && command != "doctor" {
+    if command != "read" && command != "crawl" && command != "doctor" {
         std.sys.Stdio.eprintln(USAGE)
         return 2
     }
     let allow = Permissions {}
     let urls: Vec<str> = []
-    for i in 1..args.len() {
+    let crawl: Option<CrawlArgs> = .None
+    if command == "crawl" {
+        let parsed = crawl_args(args[1..args.len()])
+        match move parsed {
+            .Ok(a) => crawl = .Some(move a),
+            .Err(why) => {
+                std.sys.Stdio.eprintln("$why\n$USAGE")
+                return 2
+            },
+        }
+    }
+    for i in 1..(if command == "crawl" { 1 } else { args.len() }) {
         if args[i] == "--no-browser" {
             allow.render = false
         } else if clean_url(args[i]) is .Some(u) {
@@ -210,9 +365,10 @@ pub fn main() -> u8 needs { std.sys.Host } {
             },
         }
         defer temp.close_quiet()
+        let root = temp.path()
+        if std.mem.take(mut crawl) is .Some(a) { return crawl_command(move a, root) }
         let proxy = proxy_set()
         let browser = find_browser()
-        let root = temp.path()
         if command == "doctor" {
             doctor(Setup { proxy: proxy, browser: browser, dir: root }) catch { _ => return 1 }
             return 0

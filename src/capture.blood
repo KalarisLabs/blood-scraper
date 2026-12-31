@@ -58,7 +58,28 @@ pub fn proxy_set() -> bool needs { std.sys.Env } {
 }
 
 /// Fetch with Blood's own client.
+///
+/// Many `https` sites redirect to their own `http` address, often only to add a slash. We never send a
+/// request in clear text, so we ask for that address over `https` instead.
 pub fn capture_http(url: str, setup: Setup) -> Capture needs { http.Client } fails { Failure } {
+    let at = url.clone()
+    let left: u64 = 3
+    loop {
+        let secure_at: Option<str> = .None
+        let got: Result<Capture, Failure> = try request_page(at, setup, mut secure_at)
+        if secure_at is .Some(next) {
+            if left > 0 && next != at {
+                left -= 1
+                at = next
+                continue
+            }
+        }
+        return got?
+    }
+}
+
+/// One request with its redirects. `secure_at` gets the `https` form of an `http` redirect target.
+priv fn request_page(url: str, setup: Setup, mut secure_at: Option<str>) -> Capture needs { http.Client } fails { Failure } {
     if setup.proxy { fail Failure { fault: .Unsupported, detail: "a proxy is set" } }
     let req = try {
         http.ClientRequest.get(url)
@@ -81,6 +102,10 @@ pub fn capture_http(url: str, setup: Setup) -> Capture needs { http.Client } fai
         .Err(e) => {
             let detail = e.describe()
             match e {
+                .Request { kind: .Downgrade { target }, .. } => {
+                    if target.starts_with("http://") { secure_at = .Some("https://${target[7..target.len()]}") }
+                    fail Failure { fault: .Refused, detail: detail }
+                },
                 .Request { kind, .. } => fail Failure { fault: request_fault(kind), detail: detail },
                 .Response { kind, .. } => fail Failure { fault: if kind is .BodyTooLarge { .. } { .TooLarge } else { .Connect }, detail: detail },
             }

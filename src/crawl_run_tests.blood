@@ -1,0 +1,126 @@
+/// The crawl from fetch to report, against a stub site in memory.
+namespace blood_scraper
+
+priv const WORK: str = "/crawl"
+
+priv fn page_html(title: str, body: str, links: [str]) -> str {
+    let out = "<html><head><title>$title</title></head><body><main><h1>$title</h1><p>$body</p><ul>"
+    for l in links { out = "$out<li><a href='$l'>$l</a></li>" }
+    "$out</ul></main></body></html>"
+}
+
+priv fn plan_of(goal: str, pages: u64) -> CrawlPlan {
+    CrawlPlan { seed: "https://site.test/", goal: goal.clone(), limits: CrawlLimits { max_pages: pages, delay_ms: 0, patience: 0 }, allow: Permissions { render: false }, dir: WORK }
+}
+
+priv fn site() needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_get("/robots.txt", 200, "User-agent: *\nDisallow: /private\n")
+    http.ClientStubCtrl.on_get("/", 200, page_html("Home", "Welcome.", ["/about", "/limits", "/private/x", "/gone"]))
+    http.ClientStubCtrl.on_get("/about", 200, page_html("About", "Who we are.", ["/"]))
+    http.ClientStubCtrl.on_get("/limits", 200, page_html("Rate limits", "Each project may send 120 requests per minute.", []))
+    http.ClientStubCtrl.on_get("/gone", 404, "gone")
+}
+
+priv fn run_here(plan: CrawlPlan) -> CrawlReport needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { CrawlRunError, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$WORK/pages")?
+    run_crawl(plan, [Setup { proxy: false, browser: .None, dir: "/tmp" }])?
+}
+
+priv fn asked() -> Vec<str> needs { http.ClientStubCtrl } {
+    let out: Vec<str> = []
+    for r in http.ClientStubCtrl.requests() { out.push(r.url.clone()) }
+    out
+}
+
+priv fn times(urls: [str], end: str) -> u64 {
+    let n: u64 = 0
+    for u in urls { if u.ends_with(end) { n += 1 } }
+    n
+}
+
+test "a crawl reads the site, obeys robots.txt and saves every page" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        site()
+        let r = run_here(plan_of("", 50))?
+        assert r.stopped == .Empty
+        assert r.rows.len() == 4
+        let urls = asked()
+        assert times(urls, "/private/x") == 0
+        // The start page is read once, though it is also how the crawl finds its host.
+        assert times(urls, "site.test/") == 1
+        for row in r.rows {
+            if row.file.is_empty() { assert row.verdict == "not-found" }
+            else { assert std.sys.Fs.exists("$WORK/${row.file}")? }
+        }
+    }
+}
+
+test "a goal picks the best link first and puts its passage in the report" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        site()
+        let plan = plan_of("rate limits", 2)
+        let r = run_here(plan)?
+        assert r.stopped == .Budget
+        assert r.rows[1].url == "https://site.test/limits"
+        let text = report_crawl(plan, r, 10_000)
+        assert text.contains("120 requests per minute")
+        assert text.contains("--max-pages")
+    }
+}
+
+test "the same crawl with a higher limit goes on and reads nothing twice" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        site()
+        assert run_here(plan_of("", 2))?.stopped == .Budget
+        let r = run_here(plan_of("", 50))?
+        assert r.resumed
+        assert r.stopped == .Empty
+        assert r.rows.len() == 4
+        let urls = asked()
+        for end in ["site.test/", "/about", "/limits", "/gone"] { assert times(urls, end) == 1 }
+    }
+}
+
+test "a closed site and a dead start page are errors, not empty crawls" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        http.ClientStubCtrl.on_get("/robots.txt", 503, "")
+        let closed: Result<CrawlReport, CrawlRunError> = try { run_here(plan_of("", 5)) catch { std.sys.IoError { .. } => return, e => fail e } }
+        assert closed.is_err()
+        assert times(asked(), "site.test/") == 0
+    }
+}
+
+test "crawl arguments are checked" {
+    assert crawl_args([]).is_err()
+    assert crawl_args(["--goal"]).is_err()
+    assert crawl_args(["--max-pages", "0", "a.test"]).is_err()
+    assert crawl_args(["--delay", "5", "a.test"]).is_err()
+    assert crawl_args(["a.test", "b.test"]).is_err()
+    assert crawl_args(["--bad", "a.test"]).is_err()
+    if crawl_args(["--goal", "rate limits", "--max-pages", "7", "a.test/docs"]) is .Ok(a) {
+        assert a.plan.seed == "https://a.test/docs"
+        assert a.plan.limits.max_pages == 7
+        assert a.plan.limits.patience == 20
+    } else { assert false }
+}
+
+test "an https page that redirects to its own http address is asked for over https" {
+    provide { http.Client.Stub(.empty()) } {
+        let setup = Setup { proxy: false, browser: .None, dir: "/tmp" }
+        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/a" }, .Downgrade { target: "http://site.test/a/" })
+        http.ClientStubCtrl.on_get("/a/", 200, page_html("Author", "Born in Ulm.", []))
+        assert (capture_http("https://site.test/a", setup)?).url == "https://site.test/a/"
+        for u in asked() { assert u.starts_with("https://") }
+        // A site that always sends us back to http is refused, and not asked for ever.
+        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/x" }, .Downgrade { target: "http://site.test/y" })
+        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/y" }, .Downgrade { target: "http://site.test/x" })
+        let looped: Result<Capture, Failure> = try capture_http("https://site.test/x", setup)
+        assert looped is .Err(f) && f.fault == .Refused
+        assert asked().len() == 6
+    }
+}
+
+test "a passage never repeats a block" {
+    let b = Block { kind: .Paragraph, trail: "", markdown: "rate limits are here", origins: [] }
+    assert passage_of([b.clone(), b.clone()], "rate limits") == "rate limits are here"
+}
