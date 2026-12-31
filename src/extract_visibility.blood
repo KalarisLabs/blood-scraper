@@ -1,0 +1,92 @@
+/// Static visibility checks. External stylesheets, clipping by other elements
+/// and colour contrast require layout and cannot be inferred here.
+namespace blood_scraper
+
+priv fn control(c: u32) -> bool {
+    c == 0x00ad || c == 0x061c || c == 0x180e || (c >= 0x200b && c <= 0x200f)
+        || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f)
+        || c == 0xfeff || (c >= 0xe0000 && c <= 0xe007f)
+        || (c < 32 && c != 9 && c != 10 && c != 13 && c != 12) || c == 127
+}
+
+// Return the next transition between safe and hidden text at a scalar boundary.
+priv fn run_end(s: str, start: u64, hidden: bool) -> u64 {
+    let i = start
+    while i < s.len() {
+        let b = s.byte(i)
+        if b >= 32 && b < 127 {
+            if hidden { break }
+            i += 1
+        } else {
+            let d = std.text.decode_char(s, i)
+            if control(d.c) != hidden { break }
+            i += d.len
+        }
+    }
+    i
+}
+
+priv fn safe_text(s: str) -> str {
+    let i: u64 = 0
+    let out = std.bytes.Bytes.new()
+    while i < s.len() {
+        let end = run_end(s, i, false)
+        out.push_str(s[i..end])
+        i = run_end(s, end, true)
+    }
+    out.into_str_lossy()
+}
+
+priv fn css_hidden(key: str, value: str) -> bool {
+    if key == "display" { return value == "none" }
+    if key == "visibility" { return value == "hidden" || value == "collapse" }
+    if key == "content-visibility" { return value == "hidden" }
+    if key == "transform" {
+        if value.contains("scale(0)") { return true }
+        for prefix in ["translatex(", "translatey(", "translate("] {
+            if value.starts_with(prefix) { return distant(value[prefix.len()..]) }
+        }
+    }
+    match key {
+        "width" | "height" | "max-width" | "max-height" | "font-size" | "opacity" => {
+            let end: u64 = 0
+            while end < value.len() && (std.text.is_ascii_digit(value.byte(end)) || value.byte(end) == '.') { end += 1 }
+            end > 0 && (std.num.parse_f64(value[0..end]) ?? 1.0) == 0.0
+        },
+        "top" | "bottom" | "left" | "right" | "text-indent" => distant(value),
+        _ => false,
+    }
+}
+
+priv fn distant(s: str) -> bool {
+    let neg = s.starts_with("-")
+    let start: u64 = if neg { 1 } else { 0 }
+    let i = start
+    while i < s.len() && (std.text.is_ascii_digit(s.byte(i)) || s.byte(i) == '.') { i += 1 }
+    let n = std.num.parse_f64(s[start..i]) ?? 0.0
+    let unit = s[i..]
+    if unit.starts_with("vw") || unit.starts_with("vh") || unit.starts_with("%") { return n >= 100.0 }
+    if unit.starts_with("em") || unit.starts_with("rem") { return n >= 60.0 }
+    n >= (if neg { 500.0 } else { 4000.0 })
+}
+
+priv fn hidden_element(tree: dom.Tree, id: u64) -> bool {
+    if tree.has_attr(id, "hidden") || tree.attr(id, "aria-hidden") == .Some("true") { return true }
+    let .Some(raw) = tree.attr(id, "style") else { return false }
+    let style = std.text.ascii_lower_str(raw.to_owned())
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < style.len() {
+        if style.byte(i) == '/' && i + 1 < style.len() && style.byte(i + 1) == '*' {
+            i = (style.find_from("*/", i + 2) ?? style.len()) + 2
+            continue
+        }
+        if !std.text.is_ascii_space(style.byte(i)) { out.push_byte(style.byte(i)) }
+        i += 1
+    }
+    for decl in out.into_str_lossy().replace("!important", "").split(";") {
+        let pair = std.text.split_once(decl, ":") catch { NotFound => continue }
+        if css_hidden(pair.before, pair.after) { return true }
+    }
+    false
+}
