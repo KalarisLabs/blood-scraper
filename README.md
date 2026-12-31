@@ -9,7 +9,7 @@
 
 blood-scraper is a local scraping engine for coding agents, written in [Blood](https://blood-lang.org) by Kalaris Labs. It comes as one command and one skill. It needs no API key, account, or MCP server.
 
-> **Preview, version 0.1.** The `read` command works. We have tested it on one Apple Silicon Mac. There is no crawler and no PDF support yet.
+> **Preview, version 0.1.** `read` and `crawl` work. We have tested them on one Apple Silicon Mac. There is no PDF support yet.
 
 ## Install
 
@@ -68,7 +68,15 @@ title: Quotes to Scrape
 ...
 ```
 
-One call takes up to 10 URLs and loads them in parallel. Long pages are cut to fit the agent's context, and the full copy stays on disk.
+One call takes up to 10 URLs and loads them in parallel. Long pages are cut to fit the agent's context, and the full copy stays on disk. With `--query "rate limit"`, the agent sees only the matching parts.
+
+### Look through a whole site
+
+```sh
+blood-scraper crawl --goal "crawl delay robots" --path /en/latest --max-pages 30 https://docs.scrapy.org/en/latest/
+```
+
+The crawl follows the links that look closest to the goal, reports the best passages, and saves every page as Markdown. It obeys robots.txt and waits between requests. Run the same command again to continue. In our test on a local 1,000-page site, we killed the crawl 18 times, and it still read all 1,000 pages.
 
 | Agent | Skill folder | Status |
 |---|---|---|
@@ -113,7 +121,7 @@ Claude Code's built-in WebFetch [usually passes on another model's answer about 
 
 | You need | Use |
 |---|---|
-| Whole-site crawls or PDF files today | Firecrawl Local |
+| PDF files | Firecrawl Local |
 | Sites that block automated visitors | A hosted service with its own proxies |
 | Scripts for Playwright or Puppeteer | Blood Browser |
 | Search results | Your agent's own search. blood-scraper then reads the pages |
@@ -130,12 +138,12 @@ Claude Code's built-in WebFetch [usually passes on another model's answer about 
 | `not-found` | The page is missing |
 | `error` | The fetch failed. The next line gives the reason |
 
-Verdicts come from rules, and rules can be wrong. A JavaScript page with a long menu can look complete, for example. We have not measured the error rate yet.
+Verdicts come from rules, and rules can be wrong. A JavaScript page with a long menu can look complete, for example. On our 40 synthetic test pages, 4 of 24 bad pages passed as usable, and 4 of 16 good pages were called `partial`. [`BASELINE.md`](eval/BASELINE.md) has the details.
 
 ## Safety
 
 - Certificate checks are always on.
-- Plain fetches refuse private and local addresses. The browser step does not have this check yet.
+- Plain fetches and the browser refuse private and local addresses. One gap remains: a server that changes its DNS answer at the right moment can make the browser send a request to a private address. The answer is never returned.
 - Text hidden with `hidden` or simple inline styles is left out and counted. Other kinds of hidden text can get through.
 - Page text is marked as untrusted. Prompt injection is still possible.
 - Blocked pages stay blocked. blood-scraper does not try to get past bot checks.

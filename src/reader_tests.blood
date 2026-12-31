@@ -122,3 +122,22 @@ test "an address that a script changed is reported with the one that sent the pa
     c.landed = "${c.url}#top"
     assert !report(assess(c), .None, 1_000).contains("sent from")
 }
+
+test "a query shows only the blocks about it, and says so when none match" {
+    let r = assess(html("<main><h2>Weather</h2><p>${article()}</p><h2>Limits</h2><p>Each project may send 120 requests per minute.</p></main>"))
+    let hit = report(r, .None, 10_000, "requests per minute")
+    assert hit.contains("120 requests")
+    assert !hit.contains("real article")
+    let miss = report(r, .None, 10_000, "zebra")
+    assert miss.contains("no block matches")
+    assert miss.contains("real article")
+}
+
+test "a number in a title does not make a real page missing" {
+    // Recorded from the 1,000-page test site, where this page and all behind it were lost.
+    let page = "<html><title>Page 404</title><main><h1>Page 404</h1><p>${std.text.repeat("This is ordinary text about page number 404. ", 12)}</p><a href='/p/809'>p809</a></main>"
+    assert assess(html(page)).verdict == .Ok
+    for t in ["404", "404 Not Found", "Acme | 404", "Error 404 (Not Found)!!1", "Page not found - Acme", "Acme: 404 error"] {
+        assert assess(html("<title>$t</title><main><p>Nothing is here.</p></main>")).verdict == .NotFound
+    }
+}

@@ -42,6 +42,16 @@ pub fn judge_status(status: u16, challenged: bool) -> Option<Judgement> {
     }
 }
 
+/// Whether a lower-case title is that of an error page. "Page 404" and "Peugeot 404" are real pages, so the
+/// number counts only at the start of a part of the title, as in "404" or "Acme | 404 error", or after "error".
+priv fn says_missing(title: str) -> bool {
+    if has_any(title, ["not found", "error 404"]) { return true }
+    for part in title.replace(" - ", "|").replace(" – ", "|").replace(" — ", "|").replace(" · ", "|").replace(":", "|").split("|") {
+        if part.trim().starts_with("404") { return true }
+    }
+    false
+}
+
 /// Judge a parsed page. `rendered` is true when a browser already ran its scripts.
 pub fn judge_page(s: Signals, rendered: bool) -> Judgement {
     if s.bad_encoding && !rendered { return says(.Partial, "unknown text encoding") }
@@ -53,7 +63,7 @@ pub fn judge_page(s: Signals, rendered: bool) -> Judgement {
         || has_any(text, ["checking your browser", "verify you are human", "unusual traffic", "enable javascript and cookies to continue"]) {
         return says(.Blocked, "the page is a bot check")
     }
-    if has_any(title, ["404", "not found"]) { return says(.NotFound, "the title says the page is missing") }
+    if says_missing(title) { return says(.NotFound, "the title says the page is missing") }
     if s.password { return says(.LoginWall, "a password field and little else") }
     if rendered {
         if size == 0 { return says(.Partial, "still empty after the browser ran it") }

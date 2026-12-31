@@ -4,6 +4,8 @@ namespace blood_scraper
 /// Characters printed per run. Claude Code shortens successful output at about 30,000.
 pub const OUTPUT_CAP: u64 = 24_000
 pub const MAX_URLS: u64 = 10
+/// Bytes shown per page for `--query`, about 1,000 tokens.
+pub const QUERY_BYTES: u64 = 4_000
 
 /// The best result of one run.
 pub struct Reading {
@@ -134,9 +136,10 @@ priv fn save(name: str, text: str) -> Option<str> needs { std.sys.Env, std.sys.F
     .None
 }
 
-/// Format one reading. `path` is where the full copy went.
-pub fn report(r: Reading, path: Option<str>, cap: u64) -> str {
-    let shown = cut(r.markdown, cap)
+/// Format one reading. `path` is where the full copy went. With a `query` only the blocks about it are shown.
+pub fn report(r: Reading, path: Option<str>, cap: u64, query: str = "") -> str {
+    let found = if query.is_empty() { "" } else { passage_of(r.blocks, query, std.num.min(cap, QUERY_BYTES)) }
+    let shown = if found.is_empty() { cut(r.markdown, cap) } else { cut(found, cap) }
     let b = std.bytes.Bytes.new()
     b.push_str("verdict: ${verdict_name(r.verdict)}\n")
     if !r.reason.is_empty() { b.push_str("reason: ${r.reason}\n") }
@@ -144,6 +147,9 @@ pub fn report(r: Reading, path: Option<str>, cap: u64) -> str {
     if !r.landed.is_empty() { b.push_str("sent from: ${r.landed}\n") }
     if r.markdown.is_empty() { return b.into_str_lossy() }
     b.push_str("shown: ${shown.len()} of ${r.markdown.len()} bytes\n")
+    if !query.is_empty() {
+        b.push_str(if found.is_empty() { "query: no block matches, so this is the start of the page\n" } else { "query: only the matching blocks are shown, try other words or the full copy if the answer is missing\n" })
+    }
     if path is .Some(p) { b.push_str("full copy: $p\n") }
     if r.hidden > 0 { b.push_str("hidden elements left out: ${r.hidden}\n") }
     let digest = std.crypto.sha256(std.bytes.of_str(r.markdown))
@@ -154,7 +160,7 @@ pub fn report(r: Reading, path: Option<str>, cap: u64) -> str {
     b.into_str_lossy()
 }
 
-priv const USAGE: str = "usage: blood-scraper read [--no-browser] URL...\n       blood-scraper crawl [--goal WORDS] [--max-pages N] [--max-depth N] [--path /PREFIX] [--any-host] [--delay MS] [--fresh] [--no-browser] URL\n       blood-scraper doctor\n       blood-scraper version"
+priv const USAGE: str = "usage: blood-scraper read [--query WORDS] [--no-browser] URL...\n       blood-scraper crawl [--goal WORDS] [--max-pages N] [--max-depth N] [--path /PREFIX] [--any-host] [--delay MS] [--fresh] [--no-browser] URL\n       blood-scraper doctor\n       blood-scraper version"
 
 priv fn doctor(setup: Setup) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, http.Client } fails { std.sys.IoError } {
     let net: Result<Capture, Failure> = try capture_http("https://example.com", setup)
@@ -192,13 +198,15 @@ pub struct CrawlArgs {
 
 /// Pages read when the agent does not say. Enough for a section of a site, and over in about a minute.
 priv const DEFAULT_PAGES: u64 = 50
+/// Clicks from the start page. The page limit bounds the work, so this only stops endless chains.
+priv const DEFAULT_DEPTH: u64 = 20
 priv const MAX_PAGES: u64 = 10_000
 priv const DEFAULT_DELAY_MS: u64 = 300
 priv const MIN_DELAY_MS: u64 = 100
 
 /// Read the arguments after `crawl`, or say what is wrong with them.
 pub fn crawl_args(args: [str]) -> Result<CrawlArgs, str> {
-    let limits = CrawlLimits { max_pages: DEFAULT_PAGES, delay_ms: DEFAULT_DELAY_MS, patience: 0 }
+    let limits = CrawlLimits { max_pages: DEFAULT_PAGES, max_depth: DEFAULT_DEPTH, delay_ms: DEFAULT_DELAY_MS, patience: 0 }
     let out = CrawlArgs { plan: CrawlPlan { seed: "", limits: limits, allow: Permissions {}, dir: "" } }
     let i: u64 = 0
     while i < args.len() {
@@ -344,15 +352,26 @@ pub fn main() -> u8 needs { std.sys.Host } {
             },
         }
     }
+    let query = ""
+    let asks = false
     for i in 1..(if command == "crawl" { 1 } else { args.len() }) {
-        if args[i] == "--no-browser" {
+        if asks {
+            query = args[i].trim()
+            asks = false
+        } else if args[i] == "--no-browser" {
             allow.render = false
+        } else if args[i] == "--query" {
+            asks = true
         } else if clean_url(args[i]) is .Some(u) {
             urls.push(u)
         } else {
             std.sys.Stdio.eprintln("not a URL: ${args[i]}")
             return 2
         }
+    }
+    if asks {
+        std.sys.Stdio.eprintln("--query needs a value\n$USAGE")
+        return 2
     }
     if command == "read" && (urls.is_empty() || urls.len() > MAX_URLS) {
         std.sys.Stdio.eprintln("give 1 to $MAX_URLS URLs\n$USAGE")
@@ -393,7 +412,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         for r in readings {
             let name = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(r.url))[0..6])
             let path: Option<str> = if r.markdown.is_empty() { .None } else { save("$name.md", r.markdown) }
-            std.sys.Stdio.write_out("${report(r, path, cap)}\n") catch { _ => return 1 }
+            std.sys.Stdio.write_out("${report(r, path, cap, query)}\n") catch { _ => return 1 }
         }
         0
     }

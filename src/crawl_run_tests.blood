@@ -122,5 +122,14 @@ test "an https page that redirects to its own http address is asked for over htt
 
 test "a passage never repeats a block" {
     let b = Block { kind: .Paragraph, trail: "", markdown: "rate limits are here", origins: [] }
-    assert passage_of([b.clone(), b.clone()], "rate limits") == "rate limits are here"
+    assert passage_of([b.clone(), b.clone()], "rate limits", 1_000) == "rate limits are here"
+}
+
+test "a crawl that the depth limit cut short says so" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        site()
+        let plan = plan_of("", 50)
+        plan.limits.max_depth = 1
+        assert report_crawl(plan, run_here(plan)?, 10_000).contains("more than 1 clicks")
+    }
 }

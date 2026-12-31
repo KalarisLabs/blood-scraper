@@ -47,6 +47,8 @@ pub struct CrawlReport {
     pub rows: Vec<PageRow>
     pub refused: u64
     pub queued: u64
+    /// Some pages read were at the depth limit, so their links were not followed.
+    pub at_depth: bool = false
 }
 
 /// Why a crawl could not run or go on.
@@ -161,11 +163,11 @@ priv fn new_matches(blocks: [Block], goal: str, score: f64, mut seen: Set<str>) 
     fresh
 }
 
-priv fn passage_of(blocks: [Block], goal: str) -> str {
+priv fn passage_of(blocks: [Block], goal: str, budget: u64) -> str {
     if goal.is_empty() { return "" }
     let parts: Vec<str> = []
     let seen: Set<str> = Set.new()
-    for i in select_blocks(blocks, goal, PASSAGE_BYTES) {
+    for i in select_blocks(blocks, goal, budget) {
         if seen.insert(blocks[i].markdown.clone()) { parts.push(blocks[i].markdown.clone()) }
     }
     std.text.join(parts, "\n\n")
@@ -178,7 +180,7 @@ priv fn row_of(r: Reading, url: str, score: f64, goal: str) -> PageRow {
     PageRow {
         url: url.clone(), verdict: verdict_name(r.verdict), reason: r.reason.clone(), title: r.title.clone(),
         file: if good { page_file(url) } else { "" },
-        match_score: (score * 1000.0).to_u64(), passage: if good { passage_of(r.blocks, goal) } else { "" },
+        match_score: (score * 1000.0).to_u64(), passage: if good { passage_of(r.blocks, goal, PASSAGE_BYTES) } else { "" },
     }
 }
 
@@ -213,8 +215,12 @@ pub fn run_crawl(plan: CrawlPlan, setups: [Setup]) -> CrawlReport
     defer crawl.close()
     let stopped = drive_pages(mut crawl, plan, seed, setups, mut policies, move first, !began)?
     let refused: u64 = 0
-    for p in crawl.frontier().pages() { if p.state == .Skipped { refused += 1 } }
-    CrawlReport { stopped: stopped, resumed: began, rows: load_rows(plan.dir), refused: refused, queued: crawl.frontier().queued_count() }
+    let at_depth = false
+    for p in crawl.frontier().pages() {
+        if p.state == .Skipped { refused += 1 }
+        if p.state == .Done && p.depth >= plan.limits.max_depth { at_depth = true }
+    }
+    CrawlReport { stopped: stopped, resumed: began, rows: load_rows(plan.dir), refused: refused, queued: crawl.frontier().queued_count(), at_depth: at_depth }
 }
 
 priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
@@ -334,6 +340,7 @@ pub fn report_crawl(plan: CrawlPlan, r: CrawlReport, cap: u64) -> str {
     head.push_str("crawl: ${stop_text(r.stopped, plan.limits)}\n")
     head.push_str("pages: ${good.len()} read, $bad failed, ${r.refused} skipped, ${r.queued} still queued\nfolder: ${plan.dir}\n")
     if r.stopped == .Budget && r.queued > 0 { head.push_str("next: run the same command with a higher --max-pages to go on from here\n") }
+    if r.at_depth { head.push_str("note: links more than ${plan.limits.max_depth} clicks from the start were left out, use --fresh with a higher --max-depth to follow them\n") }
     let body = std.bytes.Bytes.new()
     for k in 0..good.len() {
         let row = r.rows[good[k]]
