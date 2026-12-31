@@ -1,0 +1,99 @@
+namespace blood_scraper
+
+priv fn docs_page() -> Vec<Block> {
+    [
+        Block { kind: .Heading { level: 1 }, trail: "", markdown: "# Orbit SDK", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK", markdown: "The Orbit client connects applications to the hosted service.", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## Installation", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > Installation", markdown: "Install the package with the language package manager, then import orbit.", origins: [] },
+        Block { kind: .Code { language: "shell" }, trail: "Orbit SDK > Installation", markdown: "blood pkg add orbit", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## Authentication", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > Authentication", markdown: "Create an API token in the account dashboard and pass it as a bearer credential.", origins: [] },
+        Block { kind: .Code { language: "text" }, trail: "Orbit SDK > Authentication", markdown: "Authorization: Bearer YOUR_TOKEN", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## Rate limits", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > Rate limits", markdown: "Requests are limited to 120 calls per minute for each project. Responses include retry-after when a client must wait.", origins: [] },
+        Block { kind: .Table, trail: "Orbit SDK > Rate limits", markdown: "| Plan | Requests per minute |\n| Starter | 120 |\n| Team | 900 |", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## Retries and backoff", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > Retries and backoff", markdown: "For temporary failures, retry with exponential backoff and add random jitter. Do not retry invalid requests.", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## Pagination", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > Pagination", markdown: "List endpoints return a next_cursor value. Send that cursor to retrieve the following page of results.", origins: [] },
+        Block { kind: .Code { language: "json" }, trail: "Orbit SDK > Pagination", markdown: "{ \"next_cursor\": \"c_8f2\" }", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## Errors", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > Errors", markdown: "Errors include a stable code, a human readable message, and a request identifier for support.", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## Webhooks", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > Webhooks", markdown: "Webhook deliveries are signed with HMAC SHA-256. Verify the signature against the raw request body.", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## Timeouts", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > Timeouts", markdown: "Set a connection timeout and a separate total request deadline. The default total deadline is 30 seconds.", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## File uploads", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > File uploads", markdown: "Upload files as multipart form data. Files larger than 20 MB should use a presigned upload URL.", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## Client configuration", origins: [] },
+        Block { kind: .Code { language: "rust" }, trail: "Orbit SDK > Client configuration", markdown: "let client = Client { max_tokens: 500, timeout_seconds: 30 }", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## Version support", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > Version support", markdown: "The current API version is 3.15. Older versions remain supported for twelve months after deprecation.", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "Orbit SDK", markdown: "## International text", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK > International text", markdown: "Names and descriptions accept Unicode, including Japanese text such as 制限と設定.", origins: [] },
+        Block { kind: .Paragraph, trail: "Orbit SDK", markdown: "Contact support if you need assistance with a production integration.", origins: [] },
+    ]
+}
+
+test "questions that reuse the page's words find their block first" {
+    let blocks = docs_page()
+    let questions: Vec<str> = [
+        "When does retry-after tell a client to wait?",
+        "How do temporary failures use retry jitter?",
+        "Which cursor retrieves following results?",
+        "Where does the secret credential go?",
+        "How do I validate a signed delivery body?",
+        "What is the total request deadline in seconds?",
+        "How do I upload a large attachment as multipart data?",
+        "Which API version is current?",
+        "How to configure maxTokens for the client?",
+        "Where is the human readable failure explanation?",
+        "Does the API accept Japanese characters?",
+    ]
+    let expected: Vec<u64> = [9, 12, 14, 6, 19, 21, 23, 27, 25, 17, 29]
+    assert blocks.len() >= 25
+    for i in 0..questions.len() {
+        let hits = rank_blocks(blocks, questions[i])
+        assert !hits.is_empty()
+        assert hits[0].index == expected[i]
+    }
+}
+
+test "tokenizer connects identifier spellings and tolerates edge queries" {
+    let words = tokenize("max_tokens maxTokens max tokens API 3.15 制限と設定")
+    assert words.contains("max_tokens")
+    assert words.contains("maxtokens")
+    assert words.contains("tokens")
+    assert words.contains("3.15")
+    assert rank_blocks([], "").len() == 0
+    assert rank_blocks(docs_page(), "x").len() == 0
+    assert rank_blocks(docs_page(), std.text.repeat("requests ", 10000)).len() > 0
+}
+
+test "selection respects budget and keeps headings and atomic blocks whole" {
+    let blocks = docs_page()
+    let ids = select_blocks(blocks, "rate limits requests quota", 400)
+    assert ids.contains(8)
+    assert ids.contains(9)
+    assert ids.contains(10)
+    assert select_blocks(blocks, "rate limits requests quota", 1).len() == 0
+}
+
+test "link and page scores are finite for hostile numeric inputs" {
+    let l = Link { url: "https://docs.example/api/rate-limits", text: "Request quota", block: .None }
+    assert std.f64.is_finite(score_link(l, "rate limits", std.f64.INFINITY))
+    assert std.f64.is_finite(score_link(l, "rate limits", std.f64.NAN))
+    assert match_score(docs_page(), "maxTokens") > 0.0
+}
+
+test "ranking a ten thousand block page returns stable position ties" {
+    let blocks: Vec<Block> = []
+    for _ in 0..10000 {
+        blocks.push(Block { kind: .Paragraph, trail: "Reference", markdown: "needle appears in this paragraph", origins: [] })
+    }
+    let hits = rank_blocks(blocks, "needle")
+    assert hits.len() == 10000
+    assert hits[0].index == 0
+    assert hits[9999].index == 9999
+}

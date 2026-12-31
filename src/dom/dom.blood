@@ -24,6 +24,10 @@ pub enum ParseError {
     NodeLimit { limit: u64 }
     AttrLimit { limit: u64 }
     DepthLimit { limit: u64 }
+    /// Generated links, formatting, heading trails or origins would exceed the extraction budget.
+    OutputLimit { limit: u64 }
+    /// A rendered document failed the independent origin audit.
+    Accounting { violations: u64 }
 }
 
 /// What a tree node represents.

@@ -92,3 +92,16 @@ test "read stops at a blocked page without starting a browser" {
         assert r.trail.len() == 1
     }
 }
+
+// Reduced from quotes.toscrape.com/js-delayed, which adds its quotes ten seconds after loading.
+test "a rendered page that is still mostly script is partial, not ok" {
+    let data = std.text.repeat("{\"text\": \"The world as we have created it\"},", 40)
+    let page = extract(std.bytes.of_str("<html><head><title>Quotes to Scrape</title></head><body><h1><a href='/'>Quotes to Scrape</a></h1><p><a href='/login'>Login</a></p><script>var data = [$data];</script><div id='quotesPlaceholder'></div></body></html>"), "https://t.test/")?
+    assert judge_page(page.signals, true).verdict == .Partial
+    assert judge_page(page.signals, false).verdict == .NeedsJs
+}
+
+test "a short rendered page without a script payload is ok" {
+    let page = extract(std.bytes.of_str("<html><body><h1>Status</h1><p>All systems are running.</p><script src='/a.js'></script></body></html>"), "https://t.test/")?
+    assert judge_page(page.signals, true).verdict == .Ok
+}

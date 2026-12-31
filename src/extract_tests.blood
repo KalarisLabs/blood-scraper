@@ -1,0 +1,185 @@
+namespace blood_scraper
+
+// Every successful extraction in this suite is audited, including malformed input.
+priv fn fixture(source: str) -> Document fails { dom.ParseError } {
+    let body = std.bytes.of_str(source)
+    let doc = extract_document(body, "https://docs.test/guide/page")?
+    let errors = audit_capture(body, doc)?
+    assert errors.is_empty()
+    doc
+}
+
+test "headings have their parent trail and links stay in reading order" {
+    let d = fixture("<head><base href='/api/'><title>A &amp; B</title></head><nav><a href='../'>Home</a></nav><main><h1>Docs</h1><h3>One</h3><p>See <a href='get?q=a&amp;b'><b>GET</b> now</a>.</p><h2>Two</h2><a href='#more'>More</a></main>")?
+    assert d.title == "A & B"
+    assert d.blocks.len() == 5
+    assert d.blocks[0].trail == ""
+    assert d.blocks[1].trail == "Docs"
+    assert d.blocks[2].trail == "Docs > One"
+    assert d.blocks[3].trail == "Docs"
+    assert d.blocks[4].trail == "Docs > Two"
+    assert d.links.len() == 3
+    assert d.links[0] == Link { url: "https://docs.test/", text: "Home", block: .None }
+    assert d.links[1] == Link { url: "https://docs.test/api/get?q=a&b", text: "GET now", block: .Some(2) }
+    assert d.links[2].url == "https://docs.test/api/#more"
+}
+
+test "forum siblings, product price and all cards survive selection" {
+    let forum = fixture("<main><article>question</article></main><section id=comments><article>first</article><div class=reply>second</div></section><footer>noise</footer>")?
+    assert forum.markdown() == "question\n\nfirst\n\nsecond"
+    let product = fixture("<main><article>book</article></main><span itemprop=price>19.90</span>")?
+    assert product.markdown().contains("19.90")
+    let listing = fixture("<article>big big big big big big big</article><article>tiny</article><article>third</article>")?
+    assert listing.blocks.len() == 3
+    let article = fixture("promo<article><header>Byline</header><p>Article</p></article>ad")?
+    assert article.markdown() == "Byline\n\nArticle"
+    let docs = fixture("<div class=sidebar>Side</div><main><h1>Docs</h1><pre>x</pre></main>")?
+    assert docs.markdown().starts_with("# Docs")
+    assert fixture("<div>first</div><section>last</section>")?.markdown() == "first\n\nlast"
+}
+
+test "pre preserves leading trailing and tab whitespace with a safe fence" {
+    let d = fixture("<pre><code class='foo language-c++'>\n\t &lt; &amp; ````<em>!</em>  \n\n</code></pre>")?
+    assert d.blocks[0].kind == .Code { language: "c++" }
+    assert d.markdown() == "`````c++\n\n\t < & ````!  \n\n`````"
+    assert fixture("<pre>   </pre>")?.markdown() == "```\n   \n```"
+}
+
+test "lists indent and tables choose Markdown or sanitized HTML" {
+    let d = fixture("<ul><li>outer<ul><li>middle<ol><li>third</ol></ul><li>last</ul><table><tr><th>A<th>B<tr><td>1|2<td>3</table>")?
+    assert d.blocks[0].markdown == "- outer\n    - middle\n        1. third\n- last"
+    assert d.blocks[1].markdown == "| A | B |\n| --- | --- |\n| 1\\|2 | 3 |"
+    let complex = fixture("<table onclick='bad'><tr><th colspan=2>Q &amp; A</th></tr><tr><td rowspan=2>&lt;x&gt;</td><td>value</td></tr></table>")?
+    assert complex.markdown() == "<table><tr><th colspan=\"2\">Q &amp; A</th></tr><tr><td rowspan=\"2\">&lt;x&gt;</td><td>value</td></tr></table>"
+}
+
+test "root JSON origins are labelled and hydration only supplements thin pages" {
+    let ld = "<head><script type='application/ld+json'>{\"name\":\"sample\"}</script></head>"
+    let next = "<script id=__NEXT_DATA__>{\"props\":[1,2]}</script>"
+    let thin = fixture("$ld<main>short</main>$next<script type='application/ld+json'>not JSON</script>")?
+    assert thin.blocks.len() == 3
+    assert thin.blocks[1].kind == .Data
+    assert thin.blocks[1].origins[0] == .Json { node: 2, pointer: "" }
+    assert thin.blocks[1].markdown.contains("JSON-LD")
+    assert thin.blocks[2].markdown.contains("__NEXT_DATA__")
+    let thick = fixture("$ld<main>${std.text.repeat("word ", 300)}</main>$next")?
+    assert thick.blocks.len() == 2
+    assert !thick.markdown().contains("__NEXT_DATA__")
+}
+
+test "controls split origins at decoded UTF-8 byte boundaries" {
+    let d = fixture("<p>é&#8203;&#x202e;字</p>")?
+    assert d.markdown() == "é字"
+    assert d.blocks[0].origins.len() == 2
+    assert d.blocks[0].origins[0] == .Text { node: 2, start: 0, end: 2 }
+    assert d.blocks[0].origins[1] == .Text { node: 2, start: 8, end: 11 }
+    assert d.dropped[0] == Dropped { origin: .Text { node: 2, start: 2, end: 8 }, reason: .Hidden }
+}
+
+test "invisible content cannot leak through code, links, titles or metadata" {
+    let s = "<title>T&#x2066;</title><meta name=x content=bad><!--bad--><p hidden>bad</p><p style='DISPLAY: /*hide*/ none !important'>bad</p><b style='visibility:hidden'>bad</b><i style='font-size:0px'>bad</i><a href='/bad' style='position:absolute;left:-9999px'>bad</a><pre>ok<span style='height:0'>bad</span></pre><script hidden type='application/ld+json'>\"bad\"</script>"
+    let d = fixture(s)?
+    assert d.title == "T"
+    assert d.links.is_empty()
+    assert d.markdown() == "```\nok\n```"
+    let page = extract(std.bytes.of_str(s), "https://docs.test/")?
+    assert page.hidden >= 7
+}
+
+test "malformed HTML, raw text, comments, orphan cells and entities account exactly" {
+    for source in ["", "1 < 2 <p>A<p>B<a href='/x'>C", "<style>.x{}</style><textarea>A&amp;B</textarea><script>if (a < b) {",
+        "<table>orphan<td>cell<tr><th>x<div>z", "<ul>a<li><strong>b<li>c<!--tail", "<noscript><p>Javascript</noscript><template>bad</template><svg>bad</svg>",
+        "<article>start<aside hidden>hide</article>end", "<p>&amp;&#x301;&#x1f642;<br/>more</p>"] {
+        let _ = fixture(source)?
+    }
+}
+
+test "Sphinx code nested in a list remains a code block and the list continues" {
+    let d = fixture("<ul><li><p>Before</p><div class='highlight-python3 notranslate'><div class=highlight><pre>  import <span>x</span>\n</pre></div></div><li>After</ul>")?
+    assert d.blocks.len() == 3
+    assert d.blocks[1].kind == .Code { language: "python3" }
+    assert d.blocks[1].markdown == "```python3\n  import x\n```"
+    assert d.blocks[2].markdown == "- After"
+}
+
+test "story rows are separately citable and retain their links" {
+    let d = fixture("<table><tr class='athing submission'><td>1.</td><td><a href='one'>First</a></td></tr><tr><td colspan=2>discussion</td></tr><tr class=athing><td>2.</td><td><a href='two'>Last</a></td></tr></table>")?
+    assert d.blocks.len() == 3
+    assert d.blocks[0].markdown == "1. [First](https://docs.test/guide/one)"
+    assert d.links[1].block == .Some(2)
+}
+
+test "in-page language switchers and contribution links remain discoverable" {
+    let d = fixture("<main><h1>Topic</h1><div class='vector-menu mw-portlet'><a href='/lang'>Languages</a></div><p>Body</p><section class='content-section article-footer'><a href='/feedback'>Help improve</a></section></main>")?
+    assert d.markdown() == "# Topic\n\nBody"
+    assert d.links.len() == 2
+    assert d.links[1].block.is_none()
+}
+
+test "a long navigation menu cannot conceal an empty script application" {
+    let s = "<nav>${std.text.repeat("<a href='/login'>Go to sign in</a>", 100)}</nav><div id=root></div><script src='/app.js'></script>"
+    let d = fixture(s)?
+    assert d.links.len() == 100
+    let c = Capture { step: .Http, status: 200, content_type: "text/html", url: "https://docs.test", body: std.bytes.of_str(s) }
+    assert assess(c).verdict == .NeedsJs
+}
+
+test "deep nesting returns a typed error without recursing" {
+    let body = std.bytes.of_str(std.text.repeat("<div>", 5000))
+    let result: Result<Document, dom.ParseError> = try extract_document(body, "https://docs.test/")
+    assert result is .Err(.DepthLimit { limit: 512 })
+    let nested = std.text.repeat("[", 5000)
+    let d = fixture("<script type='application/ld+json'>$nested</script><p>ok</p>")?
+    assert d.markdown() == "ok"
+}
+
+test "five MiB page preserves the last byte and passes accounting" {
+    let text = std.text.repeat("0123456789abcdef", 327680)
+    let d = fixture("<p>$text</p>")?
+    assert d.blocks.len() == 1
+    assert d.blocks[0].markdown == text
+}
+
+test "function signatures and literal code in table cells preserve syntax" {
+    let d = fixture("<dl><dt class='sig sig-object py'>\nf(<em>*</em>, <em>**kwargs</em>)</dt><dd>text</dd></dl><pre><code class='hljs python'>pass</code></pre>")?
+    assert d.blocks[0].markdown == "`f(*, **kwargs)`"
+    assert d.blocks[2].kind == .Code { language: "python" }
+    let complex = fixture("<table><tr><td>k</td><td><pre>  A &lt; B\n   C</pre></td></tr></table>")?
+    assert complex.markdown() == "<table><tr><td>k</td><td><pre>  A &lt; B\n   C</pre></td></tr></table>"
+}
+
+test "bounded CSS visibility and hidden link labels" {
+    let d = fixture("<a href='/ok'>ok<span hidden>secret</span></a><span style='transform:translate(0,-100vh)'>off</span><span style='clip:rect(0, 0, 0, 0)'>clip</span><span style='opacity:0.0'>fade</span><p style='font-size: 0.9em'>visible</p>")?
+    assert d.links[0].text == "ok"
+    assert d.markdown() == "[ok](https://docs.test/ok)\n\nvisible"
+    assert d.dropped.len() == 4
+    for drop in d.dropped { assert drop.reason == .Hidden }
+}
+
+test "reparsing handles Windows-1252 and undeclared invalid UTF-8" {
+    let body = std.bytes.of_str("<meta charset='windows-1252'><p>")
+    body.push(233)
+    let doc = extract_document(body, "https://docs.test/")?
+    assert audit_capture(body, doc)?.is_empty()
+    assert doc.markdown() == "é"
+    let invalid: Vec<u8> = [255, 32, 97]
+    let lossy = extract_document(invalid, "https://docs.test/")?
+    assert audit_capture(invalid, lossy)?.is_empty()
+    assert extract(invalid, "https://docs.test/")?.signals.bad_encoding
+}
+
+test "malformed data and unsafe destinations never become active links or JSON claims" {
+    let d = fixture("<main><a href='JavaScript:alert(0)'>text</a><a href='data:text/plain,body'>more</a><a href='//other.test/a'>there</a></main><script type='application/ld+json'>{} true</script><script type='application/ld+json'>{\"id\":\"a\u{200b}b\"}</script>")?
+    assert d.links.len() == 1
+    assert d.links[0].url == "https://other.test/a"
+    assert d.blocks.len() == 1
+    assert d.markdown().starts_with("textmore")
+}
+
+test "quote, headings and code stay separate even in malformed containers" {
+    let d = fixture("<h1>Top</h1><blockquote><p>one</p><p>two</p><pre>  code</pre>three</blockquote><p>after")?
+    assert d.blocks[1].markdown == "> one\n> two"
+    assert d.blocks[2].markdown == "```\n  code\n```"
+    assert d.blocks[3].markdown == "> three"
+    assert d.blocks[4].trail == "Top"
+}

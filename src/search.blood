@@ -1,0 +1,236 @@
+namespace blood_scraper
+
+/// A block index and its query relevance score.
+@derive(Copy, Eq, Show)
+pub struct Hit {
+    pub index: u64
+    pub score: f64
+}
+
+/// Words too common to say anything about a passage. Dropped from queries only.
+priv const STOPWORDS: str = " a an and any are as at be been but by can could did do does for from get had has have how i if in into is it its me my of on or our should so than that the their them then there these they this to was we were what when where which while who why will with would you your "
+
+priv fn is_word_char(c: std.text.Char) -> bool {
+    c == 95 || std.text.is_alphanumeric(c)
+}
+
+/// True where an identifier such as `maxTokens`, `max_tokens` or `sha256` divides.
+priv fn splits_between(before: u8, after: u8) -> bool {
+    before == 95 || after == 95
+        || (std.text.is_ascii_upper(after) && std.text.is_ascii_lower(before))
+        || (std.text.is_ascii_digit(after) && std.text.is_ascii_alpha(before))
+        || (std.text.is_ascii_alpha(after) && std.text.is_ascii_digit(before))
+}
+
+/// Add one run of word characters: whole, then its identifier parts, then
+/// character pairs for scripts that are written without spaces.
+priv fn push_run(mut out: Vec<str>, run: str) {
+    if run.is_empty() { return }
+    out.push(std.text.lower(run))
+    let from: u64 = 0
+    for i in 1..run.len() {
+        if splits_between(run.byte(i - 1), run.byte(i)) {
+            if i > from && run[from..i] != "_" { out.push(std.text.lower(run[from..i])) }
+            from = i
+        }
+    }
+    if from > 0 && run[from..run.len()] != "_" { out.push(std.text.lower(run[from..run.len()])) }
+    let previous: Option<u64> = .None
+    let at: u64 = 0
+    while at < run.len() {
+        let d = std.text.decode_char_bounded(run, at, run.len())
+        let end = at + d.len
+        // Scripts from the CJK blocks upward have no spaces between words.
+        if d.c >= 0x2E80 {
+            if previous is .Some(p) { out.push(run[p..end].clone()) }
+            previous = .Some(at)
+        } else {
+            previous = .None
+        }
+        at = end
+    }
+}
+
+/// Lowercase words. Versions such as 3.15 stay whole, and identifiers are
+/// given whole and in parts, so `maxTokens` and `max_tokens` find each other.
+pub fn tokenize(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char_bounded(s, at, s.len())
+        let end = at + d.len
+        let inside_number = d.c == 46 && at > start && end < s.len()
+            && std.text.is_ascii_digit(s.byte(at - 1)) && std.text.is_ascii_digit(s.byte(end))
+        if !is_word_char(d.c) && !inside_number {
+            push_run(mut out, s[start..at])
+            start = end
+        }
+        at = end
+    }
+    push_run(mut out, s[start..s.len()])
+    out
+}
+
+/// Reduce common English endings, so `limits` finds `limit` and `configuring`
+/// finds `configure`. The result is a matching key, not a word.
+priv fn stem(word: str) -> str {
+    let end = word.len()
+    for i in 0..end { if !std.text.is_ascii_alpha(word.byte(i)) { return word.clone() } }
+    if end > 4 && word.ends_with("ies") { return "${word[0..end - 3]}y" }
+    if end > 3 && word.ends_with("s") && !word.ends_with("ss") && !word.ends_with("us") && !word.ends_with("is") { end -= 1 }
+    if end > 5 && word[0..end].ends_with("ing") { end -= 3 }
+    else if end > 4 && word[0..end].ends_with("ed") && !word[0..end].ends_with("eed") { end -= 2 }
+    if end > 3 && word.byte(end - 1) == 101 { end -= 1 }
+    word[0..end].clone()
+}
+
+/// Distinct matching keys of a query, without stopwords unless it has nothing else.
+priv fn query_terms(query: str) -> Vec<str> {
+    let words = tokenize(query)
+    let all_common = true
+    for word in words { if !STOPWORDS.contains(" $word ") { all_common = false } }
+    let out: Vec<str> = []
+    for word in words {
+        if !all_common && STOPWORDS.contains(" $word ") { continue }
+        let key = stem(word)
+        if !out.contains(key) && out.len() < MAX_TERMS { out.push(key.clone()) }
+    }
+    out
+}
+
+priv const MAX_TERMS: u64 = 64
+
+/// Add `weight` to the count of every term found in `text`; return its weighted length.
+priv fn count_terms(mut counts: Vec<f64>, text: str, terms: [str], weight: f64) -> f64 {
+    let words = tokenize(text)
+    for word in words {
+        let key = stem(word)
+        for i in 0..terms.len() { if terms[i] == key { counts[i] += weight } }
+    }
+    words.len().to_f64() * weight
+}
+
+/// A heading with text under it is found through that text's trail, so the
+/// passage is returned and not its title.
+priv fn stands_for_itself(blocks: [Block], i: u64) -> bool {
+    if !(blocks[i].kind is .Heading) { return true }
+    i + 1 >= blocks.len() || blocks[i + 1].kind is .Heading
+}
+
+/// Rank matching blocks with BM25; words in the heading trail count double.
+/// Scores are positive and finite, and equal scores keep page order.
+pub fn rank_blocks(blocks: [Block], query: str) -> Vec<Hit> {
+    let terms = query_terms(query)
+    let hits: Vec<Hit> = []
+    if terms.is_empty() || blocks.is_empty() { return hits }
+    let counts: Vec<Vec<f64>> = []
+    let lengths: Vec<f64> = []
+    let total: f64 = 0.0
+    let found_in: Vec<f64> = Vec.filled(terms.len(), 0.0)
+    for block in blocks {
+        let row: Vec<f64> = Vec.filled(terms.len(), 0.0)
+        let length = count_terms(mut row, block.markdown, terms, 1.0) + count_terms(mut row, block.trail, terms, 2.0)
+        for i in 0..terms.len() { if row[i] > 0.0 { found_in[i] += 1.0 } }
+        total += length
+        lengths.push(length)
+        counts.push(row)
+    }
+    let n = blocks.len().to_f64()
+    let average = std.f64.max(total / n, 1.0)
+    for b in 0..blocks.len() {
+        if !stands_for_itself(blocks, b) { continue }
+        let norm = 1.2 * (0.25 + 0.75 * lengths[b] / average)
+        let score: f64 = 0.0
+        for i in 0..terms.len() {
+            let tf = counts[b][i]
+            if tf > 0.0 {
+                let idf = std.f64.ln(1.0 + (n - found_in[i] + 0.5) / (found_in[i] + 0.5))
+                score += idf * tf * 2.2 / (tf + norm)
+            }
+        }
+        if score > 0.0 { hits.push(Hit { index: b, score: score }) }
+    }
+    hits.sort_by { a, b =>
+        if a.score > b.score { .Less }
+        else if a.score < b.score { .Greater }
+        else if a.index < b.index { .Less }
+        else if a.index > b.index { .Greater }
+        else { .Equal }
+    }
+    hits
+}
+
+priv fn nearest_heading(blocks: [Block], before: u64) -> Option<u64> {
+    let i = before
+    while i > 0 {
+        i -= 1
+        if blocks[i].kind is .Heading { return .Some(i) }
+    }
+    .None
+}
+
+/// Select whole blocks within a byte budget, then return them in page order.
+/// A block brings its heading when both fit, and comes alone when only it fits.
+/// A block larger than what is left is skipped, never cut, so an empty result
+/// with a non-empty ranking means the budget is too small.
+pub fn select_blocks(blocks: [Block], query: str, budget_bytes: u64) -> Vec<u64> {
+    let selected: Vec<u64> = []
+    let left = budget_bytes
+    for hit in rank_blocks(blocks, query) {
+        let size = blocks[hit.index].markdown.len()
+        if selected.contains(hit.index) || size > left { continue }
+        selected.push(hit.index)
+        left -= size
+        if blocks[hit.index].kind is .Heading { continue }
+        if nearest_heading(blocks, hit.index) is .Some(h) {
+            let extra = blocks[h].markdown.len()
+            if !selected.contains(h) && extra <= left {
+                selected.push(h)
+                left -= extra
+            }
+        }
+    }
+    selected.sort()
+    selected
+}
+
+/// The part of a URL after its host. The host is the same for a whole crawl.
+priv fn after_host(url: str) -> str {
+    let from = try { url.find("://")? + 3 } catch { std.NotFound { .. } => 0 }
+    let rest = url[from..url.len()]
+    let slash = rest.find("/") ?? rest.len()
+    rest[slash..rest.len()].clone()
+}
+
+/// Score a crawl link from its label, URL path, and source-page relevance.
+/// Always finite and never negative.
+pub fn score_link(link: Link, goal: str, page_score: f64) -> f64 {
+    let terms = query_terms(goal)
+    let label: Vec<f64> = Vec.filled(terms.len(), 0.0)
+    let path: Vec<f64> = Vec.filled(terms.len(), 0.0)
+    let _ = count_terms(mut label, link.text, terms, 1.0)
+    let _ = count_terms(mut path, after_host(link.url), terms, 1.0)
+    let score: f64 = 0.0
+    for i in 0..terms.len() {
+        // Presence, not count: repeating a word must not buy a better place.
+        if label[i] > 0.0 { score += 1.5 }
+        if path[i] > 0.0 { score += 0.7 }
+    }
+    let page = if std.f64.is_finite(page_score) && page_score > 0.0 { std.f64.min(page_score, 1000.0) } else { 0.0 }
+    score + page / (page + 1.0)
+}
+
+/// The share of the goal's words that the page has, from 0 to 1.
+pub fn match_score(blocks: [Block], goal: str) -> f64 {
+    let terms = query_terms(goal)
+    if terms.is_empty() { return 0.0 }
+    let counts: Vec<f64> = Vec.filled(terms.len(), 0.0)
+    for block in blocks {
+        let _ = count_terms(mut counts, block.markdown, terms, 1.0)
+        let _ = count_terms(mut counts, block.trail, terms, 1.0)
+    }
+    let found: f64 = 0.0
+    for c in counts { if c > 0.0 { found += 1.0 } }
+    found / terms.len().to_f64()
+}
