@@ -275,3 +275,36 @@ test "a page refused when it is started again frees its budget slot" {
         assert c.next(3)? == fetch("https://a.test/c")
     }
 }
+
+test "a redirect frees its target's place in a full queue before the links are added" {
+    provide { std.sys.MemFs } {
+        let setup = across(CrawlLimits { delay_ms: 0, max_queue: 1 })
+        let c = Crawl.open(REVIEW, setup, 0)?
+        defer c.close()
+        assert c.next(0)? == fetch("https://a.test/seed", 0)
+        assert c.add("https://a.test/b", 1, 5)?
+        let links: Vec<FoundLink> = [FoundLink { url: "https://a.test/c", score: 2 }]
+        assert c.done(CrawlVisit { url: "https://a.test/seed", landed: "https://a.test/b", matches: 1, links: links }, 1)?
+        assert state_of(c, "https://a.test/b") == .Some(.Skipped)
+        assert c.next(2)? == fetch("https://a.test/c")
+    }
+}
+
+test "a redirect to a URL that is too long to queue still paces its host" {
+    provide { std.sys.MemFs } {
+        let setup = across(CrawlLimits { delay_ms: 0 })
+        let long = "https://fast.test/${std.text.repeat("a", 2_048)}"
+        {
+            let c = Crawl.open(REVIEW, setup, 0)?
+            defer c.close()
+            assert c.set_delay("https://fast.test/", 30_000)?
+            assert c.next(0)? == fetch("https://a.test/seed", 0)
+            assert c.add("https://fast.test/c", 1, 1)?
+            assert c.done(CrawlVisit { url: "https://a.test/seed", landed: long, matches: 1 }, 100)?
+            assert c.next(101)? == .Wait { until_ms: 30_100 }
+        }
+        let c = Crawl.open(REVIEW, setup, 500)?
+        defer c.close()
+        assert c.next(501)? == .Wait { until_ms: 30_500 }
+    }
+}

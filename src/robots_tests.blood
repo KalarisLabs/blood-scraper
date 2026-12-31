@@ -249,3 +249,10 @@ test "rules with encoded slashes agree with a matcher that tries every way" (see
         std.test.assert_eq("rule $written url $url", expected, !p.allows(url))
     }
 }
+
+test "a longer spelling of an escape does not make a rule more specific in a query" {
+    let p = parse_robots(std.bytes.of_str("User-agent: *\nDisallow: /?u=https%3A%2F%2Fbad\nAllow: /*https%3A%2F%2F\n"), "x")
+    assert !p.allows("https://a.test/?u=https%3A%2F%2Fbad")
+    assert !p.allows("https://a.test/?u=https://bad")
+    assert p.allows("https://a.test/?u=https%3A%2F%2Fgood")
+}

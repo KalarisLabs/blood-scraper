@@ -135,8 +135,10 @@ pub fn RobotsPolicy.allows(p: RobotsPolicy, url: str) -> bool {
     if path == "/robots.txt" { return true }
     let best: u64 = 0
     let allowed = true
+    // With a query, rules match in the form where `%2F` and `/` are one byte, so they are measured in it.
+    let in_query = path.contains("?")
     for rule in p.rules {
-        let size: u64 = rule.path.len()
+        let size: u64 = if in_query { in_query_form(rule.path).len() } else { rule.path.len() }
         if size < best || (size == best && !rule.allow) { continue }
         if pattern_matches(rule.path, path) {
             best = size

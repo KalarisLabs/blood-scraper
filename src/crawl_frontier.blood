@@ -87,8 +87,9 @@ pub enum CrawlEvent {
     Start { version: u64, seed: str, path_prefix: str, any_host: bool, limits: CrawlLimits }
     Add { url: str, depth: u64, score: u64 }
     Take { url: str }
-    /// `landed` is where redirects ended, or empty. A request was made to that host too.
-    Done { url: str, matches: u64, landed: str }
+    /// `landed` is where redirects ended, or empty. `landed_host` is the host asked for it, which is
+    /// known even when the URL is too long to queue.
+    Done { url: str, matches: u64, landed: str, landed_host: str }
     Fail { url: str }
     Skip { url: str }
     Delay { host: str, ms: u64 }
@@ -253,6 +254,8 @@ priv fn apply_skip(mut f: Frontier, url: str) -> bool {
     if index_of(f, url) is .Some(i) {
         if !(f.entries[i].state == .Queued || f.entries[i].state == .Active) { return false }
         // Waiting to be started again: it was requested once, so it keeps its place in the budget.
+        // A page in progress is skipped because robots.txt refuses it. The same rules refused its earlier
+        // start before any request, and charging for it would cost a resumed crawl a page.
         if f.entries[i].state == .Queued && f.entries[i].attempts > 0 { f.charged += 1 }
         move_to(mut f, i, .Skipped)
         return true
@@ -326,11 +329,11 @@ pub fn Frontier.apply(mut f: Frontier, event: CrawlEvent) -> bool {
             mark_requested(mut f, f.entries[i].host.clone())
             true
         },
-        .Done { url, matches, landed } => {
+        .Done { url, matches, landed, landed_host } => {
             if !finish(mut f, url, .Done) { return false }
             f.dry = if matches == 0 { f.dry + 1 } else { 0 }
+            if !landed_host.is_empty() { mark_requested(mut f, landed_host) }
             if !landed.is_empty() && landed != url {
-                mark_requested(mut f, host_of(landed))
                 // Another name for this page. A fetch of it that is in progress is left to finish.
                 if !is_active(f, landed) { let _ = apply_skip(mut f, landed) }
             }
@@ -438,17 +441,17 @@ priv fn rest(mut f: Frontier, host: str, now_ms: u64) {
 }
 
 /// Finish a page in progress and pace the hosts that were asked. URLs must already be normalised.
-priv fn finish_page(mut f: Frontier, url: str, matches: u64, landed: str, now_ms: u64) -> bool {
-    if !f.apply(.Done { url: url.clone(), matches: matches, landed: landed.clone() }) { return false }
+priv fn finish_page(mut f: Frontier, url: str, matches: u64, landed: str, landed_host: str, now_ms: u64) -> bool {
+    if !f.apply(.Done { url: url.clone(), matches: matches, landed: landed.clone(), landed_host: landed_host.clone() }) { return false }
     rest(mut f, host_of(url), now_ms)
-    if !landed.is_empty() && landed != url { rest(mut f, host_of(landed), now_ms) }
+    if !landed_host.is_empty() { rest(mut f, landed_host, now_ms) }
     true
 }
 
 /// A started page was read. `matches` is the amount of new matching text, and 0 means none.
 pub fn Frontier.done(mut f: Frontier, url: str, matches: u64, now_ms: u64) -> bool {
     let .Some(clean) = known_form(f, url) else { return false }
-    finish_page(mut f, clean, matches, "", now_ms)
+    finish_page(mut f, clean, matches, "", "", now_ms)
 }
 
 /// A started page could not be read. It is not tried again.
@@ -485,8 +488,7 @@ pub fn Frontier.skip(mut f: Frontier, url: str) -> bool {
 /// Pace every host that was ever asked, from now, for a process that does not know when the last
 /// request was.
 pub fn Frontier.hold(mut f: Frontier, now_ms: u64) {
-    for i in 0..f.entries.len() {
-        let host = f.entries[i].host.clone()
+    for host in f.hosts.keys_cloned() {
         if pace_of(f, host).requested { rest(mut f, host, now_ms) }
     }
 }
