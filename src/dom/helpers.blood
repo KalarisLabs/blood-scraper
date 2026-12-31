@@ -1,0 +1,43 @@
+/// Helpers copied from the unreleased html package.
+namespace blood_scraper.dom
+
+priv fn is_comment_close_at(sb: [u8], pos: u64, n: u64) -> bool {
+    if n - pos < 3 || sb[pos + 1] != '-' { return false }
+    sb[pos + 2] == '>' || (sb[pos + 2] == '!' && n - pos >= 4 && sb[pos + 3] == '>')
+}
+
+priv fn is_closed_end_tag_at(sb: [u8], pos: u64, n: u64, name: str) -> bool {
+    n - pos > 2 + name.len() && is_end_tag_at(sb, pos, n, name)
+}
+
+priv fn matches_ascii_name(name: str, list: [str]) -> bool {
+    for candidate in list {
+        if std.text.eq_ignore_ascii_case(name, candidate) { return true }
+    }
+    false
+}
+
+priv fn is_end_tag_delimiter(b: u8) -> bool {
+    std.text.is_ascii_space(b) || b == '/' || b == '>'
+}
+
+priv fn is_html_comment_open_at(sb: [u8], pos: u64, n: u64) -> bool {
+    n - pos >= 4 && sb[pos] == '<' && sb[pos + 1] == '!' && sb[pos + 2] == '-' && sb[pos + 3] == '-'
+}
+
+priv const RAW_TEXT_TAGS: [str; 2] = ["script", "style"]
+
+priv const RCDATA_TAGS: [str; 2] = ["title", "textarea"]
+
+priv const HTML_VOID_TAGS: [str; 13] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
+    "wbr",
+]
+
+
+priv fn is_end_tag_at(sb: [u8], pos: u64, n: u64, name: str) -> bool {
+    let tag_len = 2 + name.len()
+    if n - pos < tag_len || sb[pos + 1] != '/' { return false }
+    if !std.bytes.eq_ignore_ascii_case(sb, pos + 2, pos + tag_len, name) { return false }
+    pos + tag_len == n || is_end_tag_delimiter(sb[pos + tag_len])
+}

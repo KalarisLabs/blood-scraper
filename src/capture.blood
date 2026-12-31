@@ -1,0 +1,150 @@
+/// Every way to get a page. Each step returns the same [[Capture]] and never judges it.
+namespace blood_scraper
+
+pub const USER_AGENT: str = "blood-scraper/0.1"
+/// Never names `text/markdown`: react.dev answers 404 to any request that does.
+pub const ACCEPT: str = "text/html,application/xhtml+xml,*/*;q=0.8"
+pub const MAX_BODY_BYTES: u64 = 8_388_608
+pub const TIMEOUT_MS: u64 = 15_000
+pub const BROWSER_TIMEOUT_NS: u64 = 30_000_000_000
+
+/// Bytes from one step, with where they came from.
+pub struct Capture {
+    pub step: Step
+    pub url: str
+    pub status: u16
+    pub content_type: str
+    /// The server marked the response as a bot challenge.
+    pub challenged: bool = false
+    pub body: Vec<u8>
+}
+
+/// What this machine offers, read once at startup.
+pub struct Setup {
+    /// The environment asks for a proxy, which Blood's client cannot use.
+    pub proxy: bool
+    pub browser: Option<str>
+    /// Scratch space, deleted when the run ends.
+    pub dir: str
+}
+
+/// A step that produced no page.
+pub struct Failure {
+    pub fault: Fault
+    pub detail: str
+}
+
+priv fn request_fault(kind: http.RequestError) -> Fault {
+    match kind {
+        .Dns { .. } => .Dns,
+        .Timeout { .. } => .Timeout,
+        .Tls { kind, .. } => match kind {
+            .BadCert | .UnknownCa | .HostnameMismatch | .Expired => .Certificate,
+            _ => .Unsupported,
+        },
+        .InvalidUrl { .. } | .InvalidHeader { .. } | .Insecure | .PrivateAddress { .. } | .Downgrade { .. } => .Refused,
+        _ => .Connect,
+    }
+}
+
+/// Whether a proxy variable is set.
+pub fn proxy_set() -> bool needs { std.sys.Env } {
+    for name in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+        if std.sys.Env.var(name) is .Some(v) {
+            if !v.is_empty() { return true }
+        }
+    }
+    false
+}
+
+/// Fetch with Blood's own client.
+pub fn capture_http(url: str, setup: Setup) -> Capture needs { http.Client } fails { Failure } {
+    if setup.proxy { fail Failure { fault: .Unsupported, detail: "a proxy is set" } }
+    let req = try {
+        http.ClientRequest.get(url)
+            .with_header("User-Agent", USER_AGENT)?
+            .with_header("Accept", ACCEPT)?
+    } catch { _ => fail Failure { fault: .Refused, detail: "bad header" } }
+    let got: Result<http.ClientResponse, http.ClientError> = try http.Client.execute(
+        req.with_timeout(http.ClientTimeout { connect_ms: 5_000, headers_ms: 10_000, total_ms: TIMEOUT_MS })
+            .with_max_response_bytes(MAX_BODY_BYTES)
+    )
+    match move got {
+        .Ok(r) => Capture {
+            step: .Http,
+            url: if r.url.is_empty() { url.clone() } else { r.url.clone() },
+            status: r.status,
+            content_type: r.header("content-type") ?? "",
+            challenged: (r.header("cf-mitigated") ?? "") == "challenge",
+            body: r.bytes().to_vec(),
+        },
+        .Err(e) => {
+            let detail = e.describe()
+            match e {
+                .Request { kind, .. } => fail Failure { fault: request_fault(kind), detail: detail },
+                .Response { kind, .. } => fail Failure { fault: if kind is .BodyTooLarge { .. } { .TooLarge } else { .Connect }, detail: detail },
+            }
+        },
+    }
+}
+
+/// Fetch with the system `curl`, which also verifies certificates and honours proxy variables.
+pub fn capture_curl(url: str, setup: Setup) -> Capture needs { std.sys.Process, std.sys.Fs } fails { Failure } {
+    let file = std.path.join(setup.dir, "curl-body")
+    let cmd = std.sys.command("curl")
+    for a in ["-sS", "-L", "--proto", "=https", "--max-redirs", "5", "-m", "15", "--max-filesize", "8388608", "--compressed", "-A", USER_AGENT, "-o", file.clone(), "-w", "%{http_code}\n%{url_effective}\n%{content_type}\n", "--", url.clone()] {
+        std.sys.arg(mut cmd, a)
+    }
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Failure { fault: .Unsupported, detail: "curl is not installed" } }
+    match out.status {
+        .Code { code } => {
+            if code != 0 {
+                let fault: Fault = match code { 6 => .Dns, 28 => .Timeout, 60 => .Certificate, 63 => .TooLarge, 1 => .Refused, _ => .Connect }
+                fail Failure { fault: fault, detail: out.stderr.trim().lines().get(0) ?? "curl failed" }
+            }
+        },
+        _ => fail Failure { fault: .Connect, detail: "curl was stopped" },
+    }
+    let lines = out.stdout.lines()
+    let status = std.num.parse_u64(lines.get(0) ?? "") ?? 0
+    let body = std.sys.Fs.read(file) catch { _ => fail Failure { fault: .Connect, detail: "curl wrote no body" } }
+    Capture { step: .Curl, url: lines.get(1) ?? url.clone(), status: status.to_u16(), content_type: lines.get(2) ?? "", body: move body }
+}
+
+/// The first Chromium browser found, or the one in `BLOOD_SCRAPER_BROWSER`.
+pub fn find_browser() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("BLOOD_SCRAPER_BROWSER") is .Some(p) {
+        if !p.is_empty() { return .Some(p) }
+    }
+    for p in [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/microsoft-edge",
+        "/snap/bin/chromium",
+    ] {
+        if std.sys.Fs.exists(p) ?? false { return .Some(p.clone()) }
+    }
+    .None
+}
+
+/// Load the page in an installed browser with a temporary profile and read the finished DOM.
+pub fn capture_render(url: str, setup: Setup) -> Capture needs { std.sys.Process } fails { Failure } {
+    let .Some(browser) = setup.browser else { fail Failure { fault: .Browser, detail: "no Chrome, Edge, Brave or Chromium found" } }
+    let profile = std.path.join(setup.dir, "profile")
+    let cmd = std.sys.command(browser)
+    for a in ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--user-data-dir=$profile", "--dump-dom", url.clone()] {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, BROWSER_TIMEOUT_NS)
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Failure { fault: .Browser, detail: "the browser did not start" } }
+    if out.timed_out { fail Failure { fault: .Timeout, detail: "the browser took too long" } }
+    if out.stdout.trim().is_empty() { fail Failure { fault: .Browser, detail: "the browser returned nothing, perhaps because a sandbox stopped it" } }
+    if out.stdout.contains("id=\"main-frame-error\"") { fail Failure { fault: .Connect, detail: "the browser could not load the page" } }
+    Capture { step: .Render, url: url.clone(), status: 200, content_type: "text/html", body: std.bytes.of_str(out.stdout) }
+}

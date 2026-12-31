@@ -1,0 +1,67 @@
+/// Decides what a captured page turned out to be. Pure: no I/O.
+namespace blood_scraper
+
+/// Pages with less visible text than this get a closer look. From arXiv 2611.00884.
+pub const SHORT_TEXT: u64 = 930
+
+/// What one parsed page tells the judge.
+pub struct Signals {
+    pub title: str = ""
+    pub text: str = ""
+    pub scripts: u64 = 0
+    pub inline_script_bytes: u64 = 0
+    pub password: bool = false
+    pub empty_app_root: bool = false
+    pub noscript_warning: bool = false
+    pub bad_encoding: bool = false
+}
+
+/// A verdict and the evidence for it.
+pub struct Judgement {
+    pub verdict: Verdict
+    pub reason: str
+}
+
+priv fn says(verdict: Verdict, reason: str) -> Judgement { Judgement { verdict: verdict, reason: reason.clone() } }
+
+priv fn has_any(hay: str, needles: [str]) -> bool {
+    for n in needles {
+        if hay.contains(n) { return true }
+    }
+    false
+}
+
+/// Judge a response from its status alone. `.None` means the body decides.
+pub fn judge_status(status: u16, challenged: bool) -> Option<Judgement> {
+    if challenged { return .Some(says(.Blocked, "the site sent a bot challenge")) }
+    match status {
+        401 => .Some(says(.LoginWall, "HTTP 401")),
+        403 | 429 | 451 => .Some(says(.Blocked, "HTTP $status")),
+        404 | 410 => .Some(says(.NotFound, "HTTP $status")),
+        _ => if status >= 300 { .Some(says(.Error(.Status { code: status }), "HTTP $status")) } else { .None },
+    }
+}
+
+/// Judge a parsed page. `rendered` is true when a browser already ran its scripts.
+pub fn judge_page(s: Signals, rendered: bool) -> Judgement {
+    if s.bad_encoding && !rendered { return says(.Partial, "unknown text encoding") }
+    let size: u64 = s.text.len()
+    if size >= SHORT_TEXT { return says(.Ok, "") }
+    let title = std.text.ascii_lower_str(s.title)
+    let text = std.text.ascii_lower_str(s.text)
+    if has_any(title, ["just a moment", "attention required", "access denied", "captcha", "are you a robot"])
+        || has_any(text, ["checking your browser", "verify you are human", "unusual traffic", "enable javascript and cookies to continue"]) {
+        return says(.Blocked, "the page is a bot check")
+    }
+    if has_any(title, ["404", "not found"]) { return says(.NotFound, "the title says the page is missing") }
+    if s.password { return says(.LoginWall, "a password field and little else") }
+    if rendered {
+        return if size == 0 { says(.Partial, "still empty after the browser ran it") } else { says(.Ok, "") }
+    }
+    if s.empty_app_root { return says(.NeedsJs, "the app container is empty") }
+    if s.noscript_warning { return says(.NeedsJs, "the page asks for JavaScript") }
+    if s.inline_script_bytes > size * 5 { return says(.NeedsJs, "mostly script, only $size characters of text") }
+    if s.scripts > 0 { return says(.Partial, "only $size characters of text, and scripts may add more") }
+    if size == 0 { return says(.Partial, "no text") }
+    says(.Ok, "")
+}

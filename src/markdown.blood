@@ -1,0 +1,261 @@
+/// HTML to Markdown, plus the signals the judge needs.
+namespace blood_scraper
+
+/// What one parsed page yields.
+pub struct Page {
+    pub signals: Signals
+    pub markdown: str
+    /// Hidden elements left out.
+    pub hidden: u64
+}
+
+priv struct Writer {
+    out: std.bytes.Bytes
+    base: str
+    hidden: u64
+}
+
+priv fn skipped(tag: str) -> bool {
+    match tag {
+        "script" | "style" | "head" | "noscript" | "template" | "svg" | "nav" | "footer" | "iframe" | "button" | "select" => true,
+        _ => false,
+    }
+}
+
+priv fn invisible(tag: str) -> bool {
+    match tag {
+        "script" | "style" | "head" | "noscript" | "template" | "svg" => true,
+        _ => false,
+    }
+}
+
+priv fn is_block(tag: str) -> bool {
+    match tag {
+        "p" | "div" | "section" | "article" | "main" | "ul" | "ol" | "table" | "header" | "aside" | "blockquote" | "dl" | "dt" | "dd" | "figure" => true,
+        _ => false,
+    }
+}
+
+priv fn heading_level(tag: str) -> u64 {
+    match tag {
+        "h1" => 1, "h2" => 2, "h3" => 3, "h4" => 4, "h5" => 5, "h6" => 6, _ => 0,
+    }
+}
+
+priv fn is_hidden(tree: dom.Tree, id: u64) -> bool {
+    if tree.has_attr(id, "hidden") { return true }
+    let style = std.text.ascii_lower_str((tree.attr(id, "style") ?? "").to_owned()).replace(" ", "")
+    style.contains("display:none") || style.contains("visibility:hidden")
+}
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
+
+/// Start a new paragraph unless the output is already at one.
+priv fn blank_line(mut out: std.bytes.Bytes) {
+    let v = out.view_of()
+    let n: u64 = v.len()
+    if n == 0 { return }
+    if v[n - 1] != '\n' {
+        out.push_str("\n\n")
+    } else if n > 1 && v[n - 2] != '\n' {
+        out.push_byte('\n')
+    }
+}
+
+/// Append text with whitespace runs collapsed to one space.
+priv fn push_collapsed(mut out: std.bytes.Bytes, s: str) {
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if is_space(b) {
+            let n: u64 = out.len()
+            if n > 0 && !is_space(out.view_of()[n - 1]) { out.push_byte(' ') }
+        } else {
+            out.push_byte(b)
+        }
+    }
+}
+
+/// Render the children of `id` on their own and return them as one trimmed string.
+priv fn inline_text(tree: dom.Tree, id: u64, pre: bool, mut w: Writer) -> str {
+    let sub = Writer { out: std.bytes.Bytes.new(), base: w.base.clone(), hidden: 0 }
+    for kid in tree.children(id) { render(tree, kid, pre, mut sub) }
+    w.hidden += sub.hidden
+    let Writer { out, .. } = move sub
+    out.into_str_lossy().trim()
+}
+
+priv fn render_row(tree: dom.Tree, id: u64, mut w: Writer) {
+    let n: u64 = w.out.len()
+    if n > 0 && w.out.view_of()[n - 1] != '\n' { w.out.push_byte('\n') }
+    w.out.push_byte('|')
+    let cells: u64 = 0
+    let header = false
+    for kid in tree.children(id) {
+        let tag = tree.nodes()[kid].tag
+        if tag == "td" || tag == "th" {
+            if tag == "th" { header = true }
+            cells += 1
+            let cell = inline_text(tree, kid, false, mut w).replace("\n", " ").replace("|", "\\|")
+            w.out.push_str(" $cell |")
+        }
+    }
+    w.out.push_byte('\n')
+    if header && cells > 1 && first_row(tree, id) {
+        w.out.push_byte('|')
+        for _ in 0..cells { w.out.push_str(" --- |") }
+        w.out.push_byte('\n')
+    }
+}
+
+/// Whether every cell in the row is a header, which marks a header row.
+priv fn first_row(tree: dom.Tree, id: u64) -> bool {
+    for kid in tree.children(id) {
+        if tree.nodes()[kid].tag == "td" { return false }
+    }
+    true
+}
+
+priv fn resolve(base: str, href: str) -> str {
+    if href.starts_with("https://") || href.starts_with("http://") || href.starts_with("mailto:") { return href.clone() }
+    try { std.url.resolve(base, href)?.href() } catch { _ => href.clone() }
+}
+
+priv fn render(tree: dom.Tree, id: u64, pre: bool, mut w: Writer) {
+    let node = tree.nodes()[id]
+    if node.kind is .Text {
+        if pre { w.out.push_str(node.text) } else { push_collapsed(mut w.out, node.text) }
+        return
+    }
+    let tag = node.tag
+    if skipped(tag) { return }
+    if is_hidden(tree, id) {
+        w.hidden += 1
+        return
+    }
+    let level = heading_level(tag)
+    if level > 0 {
+        let text = inline_text(tree, id, false, mut w).replace("\n", " ")
+        if text.is_empty() { return }
+        blank_line(mut w.out)
+        for _ in 0..level { w.out.push_byte('#') }
+        w.out.push_str(" $text")
+        blank_line(mut w.out)
+        return
+    }
+    match tag {
+        "pre" => {
+            let code = std.bytes.Bytes.new()
+            code.push_str(tree.text_content(id))
+            blank_line(mut w.out)
+            w.out.push_str("```\n")
+            w.out.push_str(code.into_str_lossy().trim())
+            w.out.push_str("\n```")
+            blank_line(mut w.out)
+            return
+        },
+        "tr" => {
+            render_row(tree, id, mut w)
+            return
+        },
+        "a" => {
+            let text = inline_text(tree, id, pre, mut w)
+            if text.is_empty() { return }
+            let href = tree.attr(id, "href") ?? ""
+            if href == "" || href.starts_with("#") || href.starts_with("javascript:") {
+                w.out.push_str(text)
+            } else {
+                let to = resolve(w.base, href.to_owned())
+                w.out.push_str("[$text]($to)")
+            }
+            return
+        },
+        "br" => {
+            w.out.push_byte('\n')
+            return
+        },
+        "li" => {
+            let n: u64 = w.out.len()
+            if n > 0 && w.out.view_of()[n - 1] != '\n' { w.out.push_byte('\n') }
+            w.out.push_str("- ")
+        },
+        _ => { if is_block(tag) { blank_line(mut w.out) } },
+    }
+    let mark = match tag { "strong" | "b" => "**", "em" | "i" => "*", "code" => if pre { "" } else { "`" }, _ => "" }
+    if mark != "" {
+        let text = inline_text(tree, id, pre, mut w)
+        if !text.is_empty() { w.out.push_str("$mark$text$mark") }
+        return
+    }
+    for kid in tree.children(id) { render(tree, kid, pre, mut w) }
+    if is_block(tag) { blank_line(mut w.out) }
+}
+
+priv fn visible_text(tree: dom.Tree, id: u64, mut out: std.bytes.Bytes) {
+    let node = tree.nodes()[id]
+    if node.kind is .Text {
+        push_collapsed(mut out, node.text)
+        return
+    }
+    if invisible(node.tag) || is_hidden(tree, id) { return }
+    for kid in tree.children(id) { visible_text(tree, kid, mut out) }
+    if is_block(node.tag) { push_collapsed(mut out, " ") }
+}
+
+priv fn text_of(tree: dom.Tree, id: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    visible_text(tree, id, mut out)
+    out.into_str_lossy().trim()
+}
+
+/// The element to render: `main` or `article` when it holds at least 40% of the text.
+priv fn content_root(tree: dom.Tree, total: u64) -> u64 {
+    for tag in ["main", "article"] {
+        if tree.find_first(tree_root(), tag) is .Some(id) {
+            if text_of(tree, id).len() * 10 >= total * 4 { return id }
+        }
+    }
+    tree_root()
+}
+
+priv fn tree_root() -> u64 { 0 }
+
+/// Parse `body`, collect the judge's signals and render Markdown. `base` resolves relative links.
+pub fn extract(body: [u8], base: str) -> Page fails { dom.ParseError } {
+    let options = dom.ParseOptions { max_depth: 512 }
+    let bad_encoding = false
+    let tree = dom.parse(body, options) catch {
+        dom.ParseError.InvalidUtf8 { .. } => {
+            let head = std.text.ascii_lower_str(std.text.from_utf8_lossy(body[0..std.num.min(body.len(), 2_048)]))
+            let latin = head.contains("8859-1") || head.contains("windows-1252")
+            bad_encoding = !latin
+            let text = if latin { std.text.from_windows_1252(body) } else { std.text.from_utf8_lossy(body) }
+            dom.parse(std.bytes.of_str(text), options)?
+        },
+        e => fail e,
+    }
+    let s = Signals { title: (tree.title() ?? "").trim(), text: text_of(tree, 0), bad_encoding: bad_encoding }
+    let nodes = tree.nodes()
+    for i in 0..nodes.len() {
+        match nodes[i].tag {
+            "script" => {
+                s.scripts += 1
+                s.inline_script_bytes += tree.text_content(i).len()
+            },
+            "input" => { if (tree.attr(i, "type") ?? "") == "password" { s.password = true } },
+            "noscript" => { if std.text.ascii_lower_str(tree.text_content(i)).contains("javascript") { s.noscript_warning = true } },
+            "div" => {
+                match tree.attr(i, "id") ?? "" {
+                    "root" | "app" | "__next" | "__nuxt" => { if text_of(tree, i).is_empty() { s.empty_app_root = true } },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+    }
+    let root = content_root(tree, s.text.len())
+    let w = Writer { out: std.bytes.Bytes.with_capacity(body.len() / 7), base: base.clone(), hidden: 0 }
+    render(tree, root, false, mut w)
+    let hidden = w.hidden
+    let Writer { out, .. } = move w
+    Page { signals: s, markdown: out.into_str_lossy().trim(), hidden: hidden }
+}

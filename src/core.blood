@@ -1,0 +1,86 @@
+/// Shared types and the escalation rule. No I/O: every function here can be tested from recorded pages.
+namespace blood_scraper
+
+/// A way to get a page, from cheapest to most intrusive.
+@derive(Copy, Eq, Show)
+pub enum Step {
+    /// Blood's own HTTP client.
+    Http
+    /// The system `curl`, for servers or proxies the Blood client cannot use.
+    Curl
+    /// An installed Chromium browser with a temporary profile.
+    Render
+    /// The user's own logged-in browser.
+    Session
+}
+
+/// Why a step produced no page at all.
+@derive(Copy, Eq, Show)
+pub enum Fault {
+    Dns
+    Timeout
+    Connect
+    /// The server or proxy needs something the Blood client lacks, such as TLS 1.2.
+    Unsupported
+    /// A certificate failed verification. Never retried another way.
+    Certificate
+    TooLarge
+    /// A private address, a cleartext downgrade or a URL we do not accept.
+    Refused
+    /// No Chromium browser was found, or it did not start.
+    Browser
+    /// Content we cannot turn into text, such as a PDF.
+    Format
+    /// The server answered with an error status.
+    Status { code: u16 }
+}
+
+/// What a captured page turned out to be.
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    Ok
+    Partial
+    NeedsJs
+    Blocked
+    LoginWall
+    ConsentWall
+    NotFound
+    Error(Fault)
+}
+
+/// One finished step.
+@derive(Copy, Eq, Show)
+pub struct Attempt {
+    pub step: Step
+    pub verdict: Verdict
+}
+
+/// What the user allowed for this run.
+@derive(Copy, Eq, Show)
+pub struct Permissions {
+    pub render: bool = true
+    pub session: bool = false
+}
+
+priv fn tried(attempts: [Attempt], step: Step) -> bool {
+    for a in attempts {
+        if a.step == step { return true }
+    }
+    false
+}
+
+/// The only place that decides whether to try again, and how. `.None` means stop and report.
+pub fn next_step(attempts: [Attempt], allow: Permissions) -> Option<Step> {
+    if attempts.len() == 0 { return .Some(.Http) }
+    let last = attempts[attempts.len() - 1]
+    let wanted: Option<Step> = match last.verdict {
+        .NeedsJs | .Partial => if allow.render { .Some(.Render) } else { .None },
+        .LoginWall => if allow.session { .Some(.Session) } else { .None },
+        .Error(.Unsupported) => .Some(.Curl),
+        .Ok | .Blocked | .ConsentWall | .NotFound | .Error(_) => .None,
+    }
+    match wanted {
+        .Some(s) => if tried(attempts, s) { .None } else { .Some(s) },
+        .None => .None,
+    }
+}

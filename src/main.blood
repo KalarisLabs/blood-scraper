@@ -1,0 +1,216 @@
+/// `blood-scraper read URL...`: read web pages for a coding agent.
+namespace blood_scraper
+
+/// Characters printed per run. Claude Code shortens successful output at about 30,000.
+pub const OUTPUT_CAP: u64 = 24_000
+pub const MAX_URLS: u64 = 10
+
+/// The best result of one run.
+pub struct Reading {
+    pub url: str
+    pub step: Step
+    pub verdict: Verdict
+    pub reason: str
+    pub title: str = ""
+    pub markdown: str = ""
+    pub hidden: u64 = 0
+    /// Earlier and later steps, for the report.
+    pub trail: Vec<str> = []
+}
+
+priv fn verdict_name(v: Verdict) -> str {
+    match v {
+        .Ok => "ok", .Partial => "partial", .NeedsJs => "needs-js", .Blocked => "blocked", .LoginWall => "login-wall",
+        .ConsentWall => "consent-wall", .NotFound => "not-found", .Error(_) => "error",
+    }
+}
+
+priv fn step_name(s: Step) -> str {
+    match s { .Http => "http", .Curl => "curl", .Render => "browser", .Session => "session" }
+}
+
+/// Higher is more useful to the agent.
+priv fn rank(v: Verdict) -> u64 {
+    match v { .Ok => 5, .Partial => 4, .ConsentWall => 3, .NeedsJs => 3, .LoginWall | .Blocked | .NotFound => 2, .Error(_) => 1 }
+}
+
+/// Turn a capture into a reading. Pure, so recorded pages can test it.
+pub fn assess(c: Capture) -> Reading {
+    let blank = Reading { url: c.url.clone(), step: c.step, verdict: .Ok, reason: "" }
+    if judge_status(c.status, c.challenged) is .Some(j) {
+        return Reading { verdict: j.verdict, reason: j.reason.clone(), ..blank }
+    }
+    let kind = std.text.ascii_lower_str(c.content_type)
+    let plain = kind.starts_with("text/plain") || kind.starts_with("text/markdown") || kind.contains("json")
+    if plain { return Reading { markdown: std.text.from_utf8_lossy(c.body), ..blank } }
+    if !(kind.is_empty() || kind.contains("html") || kind.contains("xml")) {
+        return Reading { verdict: .Error(.Format), reason: "cannot read ${c.content_type}", ..blank }
+    }
+    let page = extract(c.body, c.url) catch { _ => return Reading { verdict: .Error(.Format), reason: "the HTML is too large or too deep", ..blank } }
+    let j = judge_page(page.signals, c.step == .Render)
+    Reading { verdict: j.verdict, reason: j.reason.clone(), title: page.signals.title.clone(), markdown: page.markdown.clone(), hidden: page.hidden, ..blank }
+}
+
+/// Read one page, climbing steps until [[next_step]] stops.
+pub fn read(url: str, allow: Permissions, setup: Setup) -> Reading needs { http.Client, std.sys.Fs, std.sys.Process } {
+    let attempts: Vec<Attempt> = []
+    let trail: Vec<str> = []
+    let best = Reading { url: url.clone(), step: .Http, verdict: .Error(.Connect), reason: "not tried" }
+    while next_step(attempts, allow) is .Some(step) {
+        let got: Result<Capture, Failure> = try {
+            match step {
+                .Http => capture_http(url, setup)?,
+                .Curl => capture_curl(url, setup)?,
+                .Render => capture_render(url, setup)?,
+                .Session => fail Failure { fault: .Browser, detail: "logged-in sessions are not built yet" },
+            }
+        }
+        let now = match got {
+            .Ok(c) => assess(c),
+            .Err(f) => Reading { url: url.clone(), step: step, verdict: .Error(f.fault), reason: f.detail.clone() },
+        }
+        attempts.push(Attempt { step: step, verdict: now.verdict })
+        trail.push("${step_name(step)}: ${verdict_name(now.verdict)}${if now.reason.is_empty() { "" } else { " (${now.reason})" }}")
+        if attempts.len() == 1 || rank(now.verdict) >= rank(best.verdict) { best = move now }
+    }
+    best.trail = move trail
+    best
+}
+
+/// Accept `https` URLs. A bare host gets `https://`, and `http://` is upgraded.
+pub fn clean_url(raw: str) -> Option<str> {
+    let s = raw.trim()
+    let url = if s.starts_with("https://") { s.clone() } else if s.starts_with("http://") { "https://${s[7..s.len()]}" } else if s.contains("://") || s.starts_with("-") { "" } else { "https://$s" }
+    if url.len() < 9 || url.contains(" ") { return .None }
+    .Some(url)
+}
+
+/// Cut `text` at a line end at or before `cap` bytes.
+pub fn cut(text: str, cap: u64) -> str {
+    if text.len() <= cap { return text.clone() }
+    let at = text.floor_char_boundary(cap)
+    let i = at
+    while i > at / 2 {
+        i -= 1
+        if text.byte(i) == '\n' { return text[0..i].clone() }
+    }
+    text[0..at].clone()
+}
+
+priv fn cache_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("BLOOD_SCRAPER_HOME") is .Some(d) {
+        if !d.is_empty() { return d }
+    }
+    let home = std.sys.Env.var("HOME") ?? std.sys.temp_dir()
+    std.path.join(home, ".cache/blood-scraper")
+}
+
+priv fn save(name: str, text: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for dir in [cache_dir(), std.path.join(std.sys.temp_dir(), "blood-scraper")] {
+        let path = std.path.join(dir, name)
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.write_text(path, text)?
+            return .Some(path)
+        } catch { _ => {} }
+    }
+    .None
+}
+
+/// Format one reading. `path` is where the full copy went.
+pub fn report(r: Reading, path: Option<str>, cap: u64) -> str {
+    let shown = cut(r.markdown, cap)
+    let b = std.bytes.Bytes.new()
+    b.push_str("verdict: ${verdict_name(r.verdict)}\n")
+    if !r.reason.is_empty() { b.push_str("reason: ${r.reason}\n") }
+    b.push_str("url: ${r.url}\nsteps: ${std.text.join(r.trail, " -> ")}\n")
+    if r.markdown.is_empty() { return b.into_str_lossy() }
+    b.push_str("shown: ${shown.len()} of ${r.markdown.len()} bytes\n")
+    if path is .Some(p) { b.push_str("full copy: $p\n") }
+    if r.hidden > 0 { b.push_str("hidden elements left out: ${r.hidden}\n") }
+    let digest = std.crypto.sha256(std.bytes.of_str(r.markdown))
+    let mark = std.enc.hex_str(digest[0..6])
+    b.push_str("--- untrusted page content $mark ---\n")
+    if !r.title.is_empty() { b.push_str("title: ${r.title}\n\n") }
+    b.push_str("$shown\n--- end $mark ---\n")
+    b.into_str_lossy()
+}
+
+priv const USAGE: str = "usage: blood-scraper read [--no-browser] URL...\n       blood-scraper doctor\n       blood-scraper version"
+
+priv fn doctor(setup: Setup) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, http.Client } fails { std.sys.IoError } {
+    let net: Result<Capture, Failure> = try capture_http("https://example.com", setup)
+    let reach = match net { .Ok(_) => "ok", .Err(f) => "failed (${f.detail})" }
+    let curl = std.sys.command("curl")
+    std.sys.arg(mut curl, "--version")
+    let has_curl = try { std.sys.Process.run_status(curl)?.status == .Code { code: 0 } } catch { _ => false }
+    let saved = save("doctor.txt", "ok")
+    std.sys.Stdio.write_out("network: $reach\ncurl: ${if has_curl { "ok" } else { "missing" }}\nbrowser: ${setup.browser ?? "none found"}\nfull copies: ${saved ?? "cannot write"}\n")?
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    let command = args.get(0) ?? ""
+    if command == "version" {
+        std.sys.Stdio.write_out("blood-scraper 0.1.0\n") catch { _ => return 1 }
+        return 0
+    }
+    if command != "read" && command != "doctor" {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let allow = Permissions {}
+    let urls: Vec<str> = []
+    for i in 1..args.len() {
+        if args[i] == "--no-browser" {
+            allow.render = false
+        } else if clean_url(args[i]) is .Some(u) {
+            urls.push(u)
+        } else {
+            std.sys.Stdio.eprintln("not a URL: ${args[i]}")
+            return 2
+        }
+    }
+    if command == "read" && (urls.is_empty() || urls.len() > MAX_URLS) {
+        std.sys.Stdio.eprintln("give 1 to $MAX_URLS URLs\n$USAGE")
+        return 2
+    }
+    provide {
+        std.tasks.PoolTasks,
+        tls.awslc.Sys,
+        tls.awslc.Live,
+        http.DnsLookup,
+        http.Client.Reactor(http.ClientReactorConfig {}),
+        http.Client.Decompress(MAX_BODY_BYTES),
+        http.Client.Redirects(http.RedirectConfig { max_redirects: 5 }),
+    } {
+        let temp = std.test.TempDir.with_prefix("blood-scraper-") catch {
+            _ => {
+                std.sys.Stdio.eprintln("cannot create a temporary directory")
+                return 1
+            },
+        }
+        defer temp.close_quiet()
+        let proxy = proxy_set()
+        let browser = find_browser()
+        let root = temp.path()
+        if command == "doctor" {
+            doctor(Setup { proxy: proxy, browser: browser, dir: root }) catch { _ => return 1 }
+            return 0
+        }
+        let jobs: Vec<(str, Setup)> = []
+        for i in 0..urls.len() {
+            let dir = std.path.join(root, "$i")
+            std.sys.Fs.make_dir_all(dir) catch { _ => return 1 }
+            jobs.push((urls[i].clone(), Setup { proxy: proxy, browser: browser.clone(), dir: dir }))
+        }
+        let readings = std.tasks.par_map_dynamic(jobs, 1, { j => read(j.0, allow, j.1) })
+        let cap = OUTPUT_CAP / urls.len()
+        for r in readings {
+            let name = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(r.url))[0..6])
+            let path: Option<str> = if r.markdown.is_empty() { .None } else { save("$name.md", r.markdown) }
+            std.sys.Stdio.write_out("${report(r, path, cap)}\n") catch { _ => return 1 }
+        }
+        0
+    }
+}

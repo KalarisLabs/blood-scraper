@@ -1,0 +1,8 @@
+namespace blood_scraper
+
+test "markdown joins blocks in order" {
+    let p = Block { kind: .Paragraph, trail: "Docs", markdown: "text", origins: [.Text { node: 4, start: 0, end: 4 }] }
+    let h = Block { kind: .Heading { level: 1 }, trail: "", markdown: "# Docs", origins: [.Text { node: 2, start: 0, end: 4 }] }
+    let d = Document { title: "Docs", blocks: [h, p], links: [], dropped: [] }
+    assert d.markdown() == "# Docs\n\ntext"
+}

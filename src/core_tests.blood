@@ -1,0 +1,47 @@
+namespace blood_scraper
+
+priv fn after(step: Step, verdict: Verdict, allow: Permissions = Permissions {}) -> Option<Step> {
+    next_step([Attempt { step: step, verdict: verdict }], allow)
+}
+
+test "a run starts with plain HTTP" {
+    assert next_step([], Permissions {}) == .Some(.Http)
+}
+
+test "a good page stops the run" {
+    assert after(.Http, .Ok) == .None
+}
+
+test "a browser starts only when the page needs one and the user allows it" {
+    assert after(.Http, .NeedsJs) == .Some(.Render)
+    assert after(.Http, .NeedsJs, Permissions { render: false }) == .None
+}
+
+test "a blocked page is reported, never worked around" {
+    let all = Permissions { render: true, session: true }
+    assert after(.Http, .Blocked, all) == .None
+    assert after(.Render, .Blocked, all) == .None
+}
+
+test "the logged-in browser needs explicit permission" {
+    assert after(.Http, .LoginWall) == .None
+    assert after(.Http, .LoginWall, Permissions { session: true }) == .Some(.Session)
+}
+
+test "curl covers missing transport features but never a bad certificate" {
+    assert after(.Http, .Error(.Unsupported)) == .Some(.Curl)
+    assert after(.Http, .Error(.Certificate)) == .None
+}
+
+test "every run ends after each step has had at most one try" {
+    let all = Permissions { render: true, session: true }
+    let verdicts: Vec<Verdict> = [.Ok, .Partial, .NeedsJs, .Blocked, .LoginWall, .ConsentWall, .NotFound, .Error(.Unsupported), .Error(.Timeout)]
+    for v in verdicts {
+        let done: Vec<Attempt> = []
+        while next_step(done, all) is .Some(s) {
+            done.push(Attempt { step: s, verdict: v })
+            assert done.len() <= 4
+        }
+        assert done[0].step == .Http
+    }
+}

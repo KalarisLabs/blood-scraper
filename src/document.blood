@@ -1,0 +1,77 @@
+/// The page model that every part of the engine shares. Change it only with the integrator's agreement.
+namespace blood_scraper
+
+/// What a block is, so an agent can ask for code or tables alone.
+@derive(Eq, Show)
+pub enum BlockKind {
+    Heading { level: u8 }
+    Paragraph
+    List
+    Code { language: str }
+    Table
+    Quote
+    /// A value from data embedded in the page, such as JSON-LD. It may never have been visible.
+    Data
+}
+
+/// Where text came from in the saved HTML. Parsing that HTML again gives the same node numbers.
+@derive(Eq, Show)
+pub enum Origin {
+    /// Bytes `start..end` of the decoded text of one text node.
+    Text { node: u64, start: u64, end: u64 }
+    /// A value inside the JSON of one `script` node, as an RFC 6901 pointer.
+    Json { node: u64, pointer: str }
+}
+
+/// Why text was left out.
+@derive(Copy, Eq, Show)
+pub enum DropReason {
+    Boilerplate
+    Hidden
+    Duplicate
+    /// Scripts, styles and other text that no reader sees.
+    NotContent
+}
+
+@derive(Eq, Show)
+pub struct Dropped {
+    pub origin: Origin
+    pub reason: DropReason
+}
+
+/// One citable piece of a page. `b7` on the command line is the block at index 7.
+@derive(Eq, Show)
+pub struct Block {
+    pub kind: BlockKind
+    /// Headings above this block, joined with ` > `.
+    pub trail: str
+    pub markdown: str
+    pub origins: Vec<Origin>
+}
+
+/// A link in the content, resolved to an absolute URL.
+@derive(Eq, Show)
+pub struct Link {
+    pub url: str
+    pub text: str
+    /// Index of the block that holds it, or `.None` when it came from left-out text such as a menu.
+    pub block: Option<u64>
+}
+
+@derive(Eq, Show)
+pub struct Document {
+    pub title: str
+    pub blocks: Vec<Block>
+    pub links: Vec<Link>
+    pub dropped: Vec<Dropped>
+}
+
+/// The whole document as Markdown, one blank line between blocks.
+pub fn Document.markdown(d: Document) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..d.blocks.len() {
+        if i > 0 { out.push_str("\n\n") }
+        out.push_str(d.blocks[i].markdown)
+    }
+    out.into_str_lossy()
+}
