@@ -144,8 +144,8 @@ test "function signatures and literal code in table cells preserve syntax" {
     let d = fixture("<dl><dt class='sig sig-object py'>\nf(<em>*</em>, <em>**kwargs</em>)</dt><dd>text</dd></dl><pre><code class='hljs python'>pass</code></pre>")?
     assert d.blocks[0].markdown == "`f(*, **kwargs)`"
     assert d.blocks[2].kind == .Code { language: "python" }
-    let complex = fixture("<table><tr><td><pre>  A &lt; B\n   C</pre></td></tr></table>")?
-    assert complex.markdown() == "<table><tr><td><pre>  A &lt; B\n   C</pre></td></tr></table>"
+    let complex = fixture("<table><tr><td>k</td><td><pre>  A &lt; B\n   C</pre></td></tr></table>")?
+    assert complex.markdown() == "<table><tr><td>k</td><td><pre>  A &lt; B\n   C</pre></td></tr></table>"
 }
 
 test "bounded CSS visibility and hidden link labels" {

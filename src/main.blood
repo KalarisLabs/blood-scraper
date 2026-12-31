@@ -148,6 +148,24 @@ priv fn doctor(setup: Setup) needs { std.sys.Env, std.sys.Fs, std.sys.Process, s
     std.sys.Stdio.write_out("network: $reach\ncurl: ${if has_curl { "ok" } else { "missing" }}\nbrowser: ${setup.browser ?? "none found"}\nfull copies: ${saved ?? "cannot write"}\n")?
 }
 
+/// Extract saved HTML without the network. `eval/` scores the extractor with it.
+priv fn extract_stdin() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let body = std.sys.Stdio.read_all_bytes(MAX_BODY_BYTES) catch {
+        e => {
+            std.sys.Stdio.eprintln("cannot read standard input: $e")
+            return 1
+        },
+    }
+    let page = extract(body.view_of(), std.os.env("PAGE_URL") ?? "https://example.com/") catch {
+        e => {
+            std.sys.Stdio.eprintln("cannot extract: $e")
+            return 1
+        },
+    }
+    std.sys.Stdio.write_out("${page.markdown}\n") catch { _ => return 1 }
+    0
+}
+
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     let command = args.get(0) ?? ""
@@ -155,6 +173,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         std.sys.Stdio.write_out("blood-scraper 0.1.0\n") catch { _ => return 1 }
         return 0
     }
+    if command == "extract-stdin" { return extract_stdin() }
     if command != "read" && command != "doctor" {
         std.sys.Stdio.eprintln(USAGE)
         return 2

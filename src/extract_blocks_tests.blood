@@ -1,0 +1,30 @@
+namespace blood_scraper
+
+priv fn markdown_of(inner: str) -> str fails { dom.ParseError } {
+    extract(std.bytes.of_str("<html><body><main>$inner</main></body></html>"), "https://example.com/")?.markdown
+}
+
+test "neighbouring blocks in one list item stay separate words" {
+    assert markdown_of("<ul><li><p>first</p><p>second</p></li><li><div>a</div>b</li></ul>")? == "- first\n  second\n- a\n  b"
+    assert markdown_of("<ul><li><p>see</p><p><a href='/x'><b>link</b></a></p></li></ul>")? == "- see\n  [**link**](https://example.com/x)"
+}
+
+test "text after a nested list belongs to the outer item" {
+    assert markdown_of("<ul><li>one<ul><li>in</li></ul>after</li><li>two</li></ul>")? == "- one\n    - in\n  after\n- two"
+}
+
+test "ordered lists keep their numbers" {
+    assert markdown_of("<ol start='3'><li>c</li><li>d<ol><li>x</li></ol></li><li value='9'>i</li><li>j</li></ol>")?
+        == "3. c\n4. d\n    1. x\n9. i\n10. j"
+    assert markdown_of("<ol start='18446744073709551615'><li>a</li><li>b</li></ol>")?.contains("a")
+}
+
+test "a one-column table is page layout, not data" {
+    assert markdown_of("<table><tr><td><h2>Title</h2><p>One.</p><p>Two.</p></td></tr></table>")? == "## Title\n\nOne.\n\nTwo."
+    assert markdown_of("<table><tr><td><table><tr><td>k</td><td>v</td></tr></table></td></tr></table>")? == "| k | v |\n| --- | --- |"
+}
+
+test "two line breaks end a paragraph, but never inside a link or emphasis" {
+    assert markdown_of("<div>One.<br><br>Two.<br>Still two.</div>")? == "One.\n\nTwo.\nStill two."
+    assert markdown_of("<div><b>a<br><br>b</b></div>")? == "**a\nb**"
+}

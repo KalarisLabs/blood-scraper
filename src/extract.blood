@@ -55,8 +55,16 @@ priv fn close_element(tree: dom.Tree, plan: Selection, id: u64, mut w: Writer) {
     } else if w.draft.owner == 0 && boundary(tag) && !layout_cell(tag, plan, id) { finish_block(mut w) }
 }
 
+/// Old pages separate paragraphs with two line breaks. Never cut inside a link
+/// or emphasis, which would leave an unmatched mark in each half.
+priv fn splits_paragraph(r: Region, d: Draft) -> bool {
+    let n = d.out.len()
+    d.owner == 0 && r.anchor == 0 && d.marks == 0 && !d.signature && n > 0 && d.out.view_of()[n - 1] == '\n'
+}
+
 priv fn write_run(s: str, mut d: Draft) {
     push_collapsed(mut d.plain, s)
+    if !s.trim().is_empty() { settle(mut d) }
     if d.kind is .Code { .. } {
         d.out.push_str(s)
     } else if d.table_pre > 0 {
@@ -157,8 +165,12 @@ pub fn extract_document(body: [u8], base: str) -> Document fails { dom.ParseErro
             if !r.hidden && !r.inert && r.anchor == id { record_link(tree, id, root, mut w) }
             if selected(plan, id) {
                 start_group(tree, plan, id, mut w)
+                if tag == "br" && splits_paragraph(r, w.draft) { finish_block(mut w) }
                 open_format(tree, plan, id, mut w.draft)
-                if w.links[id].is_some() && link_markup(tree, id, r, w.draft) { w.draft.out.push_byte('[') }
+                if w.links[id].is_some() && link_markup(tree, id, r, w.draft) {
+                    settle(mut w.draft)
+                    w.draft.out.push_byte('[')
+                }
             }
         }
         record_text(tree, plan, id, mut w)?

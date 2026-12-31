@@ -20,6 +20,9 @@ priv struct Region {
     signature: bool = false
     layout: bool = false
     table: u64 = 0
+    // Cells of a row; the widest row of a table.
+    cells: u64 = 0
+    row: u64 = 0
     anchor: u64 = 0
     structural: bool = false
 }
@@ -81,7 +84,7 @@ priv fn analyse(tree: dom.Tree) -> Selection {
         let above = plan.regions[parent]
         let r = Region { parent, end: id + 1, hidden: above.hidden, inert: above.inert,
             boilerplate: above.boilerplate, discussion: above.discussion, in_main: above.in_main,
-            in_article: above.in_article, table: above.table, anchor: above.anchor }
+            in_article: above.in_article, table: above.table, row: above.row, anchor: above.anchor }
         let tag = nodes[id].tag
         if nodes[id].kind is .Element {
             if !r.hidden && hidden_element(tree, id) {
@@ -106,8 +109,14 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                 if tag == "a" && tree.has_attr(id, "href") { r.anchor = id }
                 if tag == "table" {
                     r.table = id
+                    r.row = 0
                     r.layout = role == "presentation" || matches_label(labels, ["hnmain", "itemlist", "comment-tree"])
                     if above.table != 0 { plan.regions[above.table].layout = true }
+                }
+                if tag == "tr" { r.row = id }
+                if (tag == "td" || tag == "th") && r.row != 0 && r.table != 0 {
+                    plan.regions[r.row].cells += 1
+                    plan.regions[r.table].cells = std.num.max(plan.regions[r.table].cells, plan.regions[r.row].cells)
                 }
                 // A repeating story/comment row is a listing laid out with a table.
                 if tag == "tr" && r.table != 0 && matches_label(labels, ["athing", "comtr"]) { plan.regions[r.table].layout = true }
@@ -136,6 +145,8 @@ priv fn analyse(tree: dom.Tree) -> Selection {
         let p = r.parent
         plan.regions[p].end = std.num.max(plan.regions[p].end, r.end)
         plan.regions[p].visible += r.visible
+        // One column holds a page together; it does not relate values.
+        if nodes[i].tag == "table" && r.cells <= 1 { plan.regions[i].layout = true }
         if r.structural || boundary(nodes[i].tag) { plan.regions[p].structural = true }
         if r.visible > 0 {
             if r.in_main && !plan.regions[p].in_main { plan.main = i }
