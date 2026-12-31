@@ -56,7 +56,12 @@ pub fn judge_page(s: Signals, rendered: bool) -> Judgement {
     if has_any(title, ["404", "not found"]) { return says(.NotFound, "the title says the page is missing") }
     if s.password { return says(.LoginWall, "a password field and little else") }
     if rendered {
-        return if size == 0 { says(.Partial, "still empty after the browser ran it") } else { says(.Ok, "") }
+        if size == 0 { return says(.Partial, "still empty after the browser ran it") }
+        // The same evidence that sent the page to a browser is still there.
+        if s.empty_app_root || s.inline_script_bytes > size * 5 {
+            return says(.Partial, "only $size characters of text after the browser ran it, more may load later")
+        }
+        return says(.Ok, "")
     }
     if s.empty_app_root { return says(.NeedsJs, "the app container is empty") }
     if s.noscript_warning { return says(.NeedsJs, "the page asks for JavaScript") }
