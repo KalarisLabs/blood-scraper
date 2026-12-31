@@ -184,7 +184,7 @@ priv fn row_of(r: Reading, url: str, score: f64, goal: str) -> PageRow {
 
 /// Runs one crawl until it stops. The scratch directories in `setups` are one per parallel read.
 pub fn run_crawl(plan: CrawlPlan, setups: [Setup]) -> CrawlReport
-    needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    needs { http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls }
     fails { CrawlRunError }
 {
     let began = std.sys.Fs.exists(std.path.join(plan.dir, "seed")) ?? false
@@ -232,7 +232,7 @@ priv fn allowed(mut c: Crawl, url: str, mut policies: std.BTreeMap<str, RobotsPo
 
 priv fn drive_pages(
     mut c: Crawl, plan: CrawlPlan, seed: str, setups: [Setup], mut policies: std.BTreeMap<str, RobotsPolicy>, move first: Option<Reading>, fresh: bool,
-) -> StopReason needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { CrawlRunError } {
+) -> StopReason needs { http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { CrawlRunError } {
     let seen: Set<str> = Set.new()
     let want_map = fresh
     loop {
@@ -289,8 +289,9 @@ priv fn settle_page(mut c: Crawl, plan: CrawlPlan, url: str, r: Reading, mut pol
     needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { CrawlRunError }
 {
     let landed = secure(r.url)
-    if landed != url {
-        let open = allowed(mut c, landed, mut policies, setup) catch { e => fail .Journal(e) }
+    for at in [landed.clone(), secure(r.landed)] {
+        if at.is_empty() || at == url { continue }
+        let open = allowed(mut c, at, mut policies, setup) catch { e => fail .Journal(e) }
         if !open {
             // A redirect led to a page that robots.txt closes. We do not keep it.
             let _ = c.fail_page(url, now_ms()) catch { e => fail .Journal(e) }

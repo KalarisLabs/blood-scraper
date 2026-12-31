@@ -8,6 +8,8 @@ pub const MAX_URLS: u64 = 10
 /// The best result of one run.
 pub struct Reading {
     pub url: str
+    /// The address that sent the document, when a script on the page has changed `url` since.
+    pub landed: str = ""
     pub step: Step
     pub verdict: Verdict
     pub reason: str
@@ -36,9 +38,12 @@ priv fn rank(v: Verdict) -> u64 {
     match v { .Ok => 5, .Partial => 4, .ConsentWall => 3, .NeedsJs => 3, .LoginWall | .Blocked | .NotFound => 2, .Error(_) => 1 }
 }
 
+priv fn before_hash(url: str) -> str { url.split("#").get(0) ?? "" }
+
 /// Turn a capture into a reading. Pure, so recorded pages can test it.
 pub fn assess(c: Capture) -> Reading {
-    let blank = Reading { url: c.url.clone(), step: c.step, verdict: .Ok, reason: "" }
+    let moved = !c.landed.is_empty() && before_hash(c.landed) != before_hash(c.url)
+    let blank = Reading { url: c.url.clone(), landed: if moved { c.landed.clone() } else { "" }, step: c.step, verdict: .Ok, reason: "" }
     if judge_status(c.status, c.challenged) is .Some(j) {
         return Reading { verdict: j.verdict, reason: j.reason.clone(), ..blank }
     }
@@ -57,11 +62,14 @@ pub fn assess(c: Capture) -> Reading {
     }
     let page = extract(c.body, c.url) catch { _ => return Reading { verdict: .Error(.Format), reason: "the HTML is too large or too deep", ..blank } }
     let j = judge_page(page.signals, c.step == .Render)
+    if j.verdict == .Ok && !c.complete { j = Judgement { verdict: .Partial, reason: "the page was still loading at the time limit" } }
     Reading { verdict: j.verdict, reason: j.reason.clone(), title: page.signals.title.clone(), markdown: page.markdown.clone(), hidden: page.hidden, blocks: page.doc.blocks.clone(), links: page.doc.links.clone(), ..blank }
 }
 
 /// Read one page, climbing steps until [[next_step]] stops.
-pub fn read(url: str, allow: Permissions, setup: Setup) -> Reading needs { http.Client, std.sys.Fs, std.sys.Process } {
+pub fn read(url: str, allow: Permissions, setup: Setup) -> Reading
+    needs { http.Client, std.sys.Fs, std.sys.Process, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls }
+{
     let attempts: Vec<Attempt> = []
     let trail: Vec<str> = []
     let best = Reading { url: url.clone(), step: .Http, verdict: .Error(.Connect), reason: "not tried" }
@@ -70,7 +78,7 @@ pub fn read(url: str, allow: Permissions, setup: Setup) -> Reading needs { http.
             match step {
                 .Http => capture_http(url, setup)?,
                 .Curl => capture_curl(url, setup)?,
-                .Render => capture_render(url, setup)?,
+                .Render => capture_browser(url, setup)?,
                 .Session => fail Failure { fault: .Browser, detail: "logged-in sessions are not built yet" },
             }
         }
@@ -133,6 +141,7 @@ pub fn report(r: Reading, path: Option<str>, cap: u64) -> str {
     b.push_str("verdict: ${verdict_name(r.verdict)}\n")
     if !r.reason.is_empty() { b.push_str("reason: ${r.reason}\n") }
     b.push_str("url: ${r.url}\nsteps: ${std.text.join(r.trail, " -> ")}\n")
+    if !r.landed.is_empty() { b.push_str("sent from: ${r.landed}\n") }
     if r.markdown.is_empty() { return b.into_str_lossy() }
     b.push_str("shown: ${shown.len()} of ${r.markdown.len()} bytes\n")
     if path is .Some(p) { b.push_str("full copy: $p\n") }
@@ -276,7 +285,7 @@ priv fn latest_dir(dir: str) -> str needs { std.sys.Fs } {
 
 /// Run a parsed `crawl` command. `root` is scratch space.
 priv fn crawl_command(move args: CrawlArgs, root: str) -> u8
-    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls }
 {
     let CrawlArgs { plan, fresh } = move args
     let base = std.path.join(cache_dir(), "crawls/${crawl_name(plan)}")

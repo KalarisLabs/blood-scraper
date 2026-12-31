@@ -21,7 +21,7 @@ priv fn site() needs { http.ClientStubCtrl } {
     http.ClientStubCtrl.on_get("/gone", 404, "gone")
 }
 
-priv fn run_here(plan: CrawlPlan) -> CrawlReport needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { CrawlRunError, std.sys.IoError } {
+priv fn run_here(plan: CrawlPlan) -> CrawlReport needs { http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { CrawlRunError, std.sys.IoError } {
     std.sys.Fs.make_dir_all("$WORK/pages")?
     run_crawl(plan, [Setup { proxy: false, browser: .None, dir: "/tmp" }])?
 }
@@ -39,7 +39,7 @@ priv fn times(urls: [str], end: str) -> u64 {
 }
 
 test "a crawl reads the site, obeys robots.txt and saves every page" {
-    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks } {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
         site()
         let r = run_here(plan_of("", 50))?
         assert r.stopped == .Empty
@@ -56,7 +56,7 @@ test "a crawl reads the site, obeys robots.txt and saves every page" {
 }
 
 test "a goal picks the best link first and puts its passage in the report" {
-    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks } {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
         site()
         let plan = plan_of("rate limits", 2)
         let r = run_here(plan)?
@@ -69,7 +69,7 @@ test "a goal picks the best link first and puts its passage in the report" {
 }
 
 test "the same crawl with a higher limit goes on and reads nothing twice" {
-    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks } {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
         site()
         assert run_here(plan_of("", 2))?.stopped == .Budget
         let r = run_here(plan_of("", 50))?
@@ -82,7 +82,7 @@ test "the same crawl with a higher limit goes on and reads nothing twice" {
 }
 
 test "a closed site and a dead start page are errors, not empty crawls" {
-    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks } {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
         http.ClientStubCtrl.on_get("/robots.txt", 503, "")
         let closed: Result<CrawlReport, CrawlRunError> = try { run_here(plan_of("", 5)) catch { std.sys.IoError { .. } => return, e => fail e } }
         assert closed.is_err()

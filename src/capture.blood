@@ -6,7 +6,6 @@ pub const USER_AGENT: str = "blood-scraper/0.1"
 pub const ACCEPT: str = "text/html,application/xhtml+xml,*/*;q=0.8"
 pub const MAX_BODY_BYTES: u64 = 8_388_608
 pub const TIMEOUT_MS: u64 = 15_000
-pub const BROWSER_TIMEOUT_NS: u64 = 30_000_000_000
 
 /// Bytes from one step, with where they came from.
 pub struct Capture {
@@ -161,20 +160,4 @@ pub fn find_browser() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
         if std.sys.Fs.exists(p) ?? false { return .Some(p.clone()) }
     }
     .None
-}
-
-/// Load the page in an installed browser with a temporary profile and read the finished DOM.
-pub fn capture_render(url: str, setup: Setup) -> Capture needs { std.sys.Process } fails { Failure } {
-    let .Some(browser) = setup.browser else { fail Failure { fault: .Browser, detail: "no Chrome, Edge, Brave or Chromium found" } }
-    let profile = std.path.join(setup.dir, "profile")
-    let cmd = std.sys.command(browser)
-    for a in ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--user-data-dir=$profile", "--dump-dom", url.clone()] {
-        std.sys.arg(mut cmd, a)
-    }
-    std.sys.timeout(mut cmd, BROWSER_TIMEOUT_NS)
-    let out = std.sys.Process.run_status(cmd) catch { _ => fail Failure { fault: .Browser, detail: "the browser did not start" } }
-    if out.timed_out { fail Failure { fault: .Timeout, detail: "the browser took too long" } }
-    if out.stdout.trim().is_empty() { fail Failure { fault: .Browser, detail: "the browser returned nothing, perhaps because a sandbox stopped it" } }
-    if out.stdout.contains("id=\"main-frame-error\"") { fail Failure { fault: .Connect, detail: "the browser could not load the page" } }
-    Capture { step: .Render, url: url.clone(), status: 200, content_type: "text/html", body: std.bytes.of_str(out.stdout) }
 }
