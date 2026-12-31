@@ -165,9 +165,9 @@ def percentiles(numbers):
     return {f"p{p}": ordered[math.ceil(len(ordered) * p / 100) - 1] for p in (50, 95)}
 
 
-def score_dataset(server, commands, key, pages, timeout):
+def score_dataset(server, commands, key, pages, timeout, include_page_results=False):
     results = {name: {"cost": [], "quality": defaultdict(list), "verdicts": defaultdict(list),
-                      "failures": {}} for name in commands}
+                      "failures": {}, "pages": {}} for name in commands}
     for count, page in enumerate(pages, 1):
         if count % 100 == 0:
             print(f"  {count} pages", file=sys.stderr)
@@ -198,6 +198,8 @@ def score_dataset(server, commands, key, pages, timeout):
                     metric: structure[metric] for metric in ("code_edit", "table_edit", "table_TEDS")
                 })
             result["quality"][page.page_type].append(quality)
+            if include_page_results:
+                result["pages"][page.id] = {"type": page.page_type, "metrics": quality}
 
     summaries = {}
     for name, result in results.items():
@@ -216,6 +218,8 @@ def score_dataset(server, commands, key, pages, timeout):
                      "output_tokens_est": {**percentiles(tokens), "total": sum(tokens)}},
             "command_failures": result["failures"],
         }
+        if include_page_results:
+            summaries[name]["page_results"] = result["pages"]
     return summaries
 
 
@@ -240,6 +244,7 @@ def main():
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     parser.add_argument("--timeout", type=float, help="seconds per page (default 1 smoke, 30 full)")
     parser.add_argument("--output", type=Path, help="write JSON to a file instead of stdout")
+    parser.add_argument("--page-results", action="store_true", help="include scores by dataset page ID")
     args = parser.parse_args()
     commands = dict(args.tool)
     if len(commands) != len(args.tool):
@@ -294,7 +299,8 @@ def main():
         with capture_server() as server:
             for label, (spec, key, pages) in report["datasets"].items():
                 print(f"Scoring {label}", file=sys.stderr)
-                report["datasets"][label] = {"source": spec, "results": score_dataset(server, commands, key, pages, timeout)}
+                results = score_dataset(server, commands, key, pages, timeout, args.page_results)
+                report["datasets"][label] = {"source": spec, "results": results}
         data = json.dumps(report, indent=2, sort_keys=True) + "\n"
         if args.output:
             args.output.write_text(data, encoding="utf-8")

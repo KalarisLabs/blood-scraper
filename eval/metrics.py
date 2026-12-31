@@ -60,7 +60,8 @@ def edit_score(left, right):
 
 
 FENCE = re.compile(r"^[ \t]*(?:(?P<list>[-+*]|[0-9]{1,9}[.)])[ \t]+)?(?P<mark>`{3,}|~{3,})(?P<info>[^\n]*)", re.M)
-INDENTED = re.compile(r"\n\s*\n((?:(?: {4,}|\t+)[^\n]*(?:\n|$)){2,})(?=\n\s*\n|$)")
+# The remainder accepts extra indentation. A fixed prefix avoids backtracking across lines.
+INDENTED = re.compile(r"\n\s*\n((?:(?: {4}|\t)[^\n]*(?:\n|$)){2,})(?=\n\s*\n|$)")
 NON_CODE = re.compile(r"^\s*(?:[-•*]|\d+\.)\s|\$[\d,]|\b(?:million|billion|thousand)\b", re.I | re.M)
 INLINE_CODE = re.compile(r"`[^`]*`")
 FORMULA = re.compile(r"(?<!\\)\$\$(.*?)(?<!\\)\$\$|(?<!\\)\\\[(.*?)(?<!\\)\\\]|(?<!\\)\\\((.*?)(?<!\\)\\\)", re.S)

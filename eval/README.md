@@ -16,7 +16,7 @@ python3 -m unittest discover -s eval
 Use `--tool NAME=COMMAND` once per extractor and optionally record its version
 with `--tool-version NAME=VERSION`. The runner tokenizes the command with shell
 quoting and executes it directly. Use `--output /path/to/scores.json` to save a
-report.
+report. Add `--page-results` to include metric values by dataset page ID.
 
 ## Stdin protocol
 
@@ -34,7 +34,7 @@ Write UTF-8 Markdown to stdout. A command that judges the page may prepend one
 line such as `verdict: needs-js`, using the names in `src/core.blood` as
 kebab-case labels. The runner removes that line before scoring Markdown. Exit
 zero for a classified wall or missing page. Reserve a nonzero exit code for
-command errors. Keep diagnostics on stderr. The upcoming integration command
+command errors. Keep diagnostics on stderr. The engine’s extraction command
 can be invoked as `--tool 'blood=blood-scraper extract-stdin'`.
 
 For URL-based commands, `eval/adapters/url.py` appends the loopback URL to

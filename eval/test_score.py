@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from datasets import WCXB_COUNTS, cache_directory, check_hash, fixtures, load_wcxb
-from metrics import edit_score, fine_grained, table_teds, word_scores
+from metrics import edit_score, fine_grained, parts, table_teds, word_scores
 from score import capture_server, run_tool, summarize_verdicts
 
 
@@ -44,6 +44,11 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(scores["table_TEDS"], 0)
         self.assertIsNone(scores["formula_edit"])
         self.assertAlmostEqual(edit_score("café", "cafè"), 0.75)
+
+    def test_unterminated_indented_run_does_not_backtrack(self):
+        indented = ("        command\n" * 50)
+        self.assertEqual(parts("\n\n" + indented + "paragraph\n")["code_edit"], "")
+        self.assertEqual(parts("\n\n" + indented)["code_edit"], ("    command\n" * 50).rstrip())
 
     def test_teds_preserves_row_association(self):
         first = "<table><tr><td>A</td><td>B</td></tr><tr><td>C</td></tr></table>"
