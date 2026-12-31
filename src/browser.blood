@@ -564,7 +564,7 @@ priv fn on_event(mut cdp: Cdp, mut tab: Tab, method: str, session: str, raw: str
             check_remote(mut tab, r)?
             if session == tab.session { keep_answer(mut tab, p)? }
         },
-        "Page.frameNavigated" => if session == tab.session { commit(mut tab, p.field("frame")?)? },
+        "Page.frameNavigated" => if session == tab.session { on_commit(mut tab, p.field("frame")?)? },
         "Network.loadingFinished" => end_request(mut tab, p)?,
         "Network.loadingFailed" => {
             end_request(mut tab, p)?
@@ -597,7 +597,7 @@ priv fn on_event(mut cdp: Cdp, mut tab: Tab, method: str, session: str, raw: str
     }
 }
 
-/// Remember the answer to a navigation of the page without believing it yet; see [[commit]].
+/// Remember the answer to a navigation of the page without believing it yet; see [[on_commit]].
 priv fn keep_answer(mut tab: Tab, p: std.json.Cursor) fails { std.json.Bad } {
     if p.str_or("type", "")? != "Document" || p.str_or("frameId", "")? != tab.frame { return }
     let r = p.field("response")?
@@ -615,7 +615,7 @@ priv fn keep_answer(mut tab: Tab, p: std.json.Cursor) fails { std.json.Bad } {
 }
 
 /// The browser put a new document on the page.
-priv fn commit(mut tab: Tab, frame: std.json.Cursor) fails { std.json.Bad } {
+priv fn on_commit(mut tab: Tab, frame: std.json.Cursor) fails { std.json.Bad } {
     if frame.str_or("id", "")? == tab.frame { tab.loader = frame.str_or("loaderId", "")? }
 }
 

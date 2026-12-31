@@ -112,22 +112,22 @@ priv fn committed(frame: str, loader: str) -> str { "{\"id\":\"$frame\",\"loader
 test "an answer counts only when its document reaches the page" {
     let tab = Tab { session: "S", frame: "F", test_port: .None, network_at: 0 }
     keep_answer(mut tab, std.json.Cursor.new(answered("A", "/go/att", 403, "\"cf-mitigated\":\"challenge\"")))?
-    commit(mut tab, std.json.Cursor.new(committed("F", "A")))?
+    on_commit(mut tab, std.json.Cursor.new(committed("F", "A")))?
     // A download, then status 204, then a frame inside the page. None of them replaces the document.
     keep_answer(mut tab, std.json.Cursor.new(answered("B", "/att", 200, "\"Content-Disposition\":\"attachment; filename=u3x.txt\"")))?
     keep_answer(mut tab, std.json.Cursor.new(answered("C", "/none", 204, "")))?
-    commit(mut tab, std.json.Cursor.new(committed("CHILD", "D")))?
+    on_commit(mut tab, std.json.Cursor.new(committed("CHILD", "D")))?
     assert tab.answers.get_cloned(tab.loader) == .Some(Answer { url: "http://page.blood-scraper.test/go/att", status: 403, content_type: "text/html", challenged: true })
     // The next document does.
     keep_answer(mut tab, std.json.Cursor.new(answered("E", "/signin", 200, "")))?
-    commit(mut tab, std.json.Cursor.new(committed("F", "E")))?
+    on_commit(mut tab, std.json.Cursor.new(committed("F", "E")))?
     assert tab.answers.get_cloned(tab.loader) == .Some(Answer { url: "http://page.blood-scraper.test/signin", status: 200, content_type: "text/html", challenged: false })
 }
 
 test "a page that navigates for ever does not lose its own answer" {
     let tab = Tab { session: "S", frame: "F", test_port: .None, network_at: 0 }
     keep_answer(mut tab, std.json.Cursor.new(answered("A", "/many", 403, "")))?
-    commit(mut tab, std.json.Cursor.new(committed("F", "A")))?
+    on_commit(mut tab, std.json.Cursor.new(committed("F", "A")))?
     for i in 0..500 { keep_answer(mut tab, std.json.Cursor.new(answered("N$i", "/none", 204, "")))? }
     assert tab.answers.len() <= MAX_ANSWERS
     assert tab.answers.get_cloned("A").is_some()
