@@ -1,0 +1,117 @@
+namespace blood_scraper
+
+priv fn mapped(text: str) -> Sitemap { parse_sitemap(std.bytes.of_str(text).view_of()) }
+
+test "a urlset lists pages and skips other loc elements" {
+    let s = mapped("\u{FEFF}<?xml version=\"1.0\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:image=\"x\">\n <url><loc> https://a.test/1 </loc><lastmod>2026-01-01</lastmod></url>\n <url><image:image><image:loc>https://a.test/p.png</image:loc></image:image><loc>https://a.test/2</loc></url>\n <url><image:loc>https://a.test/q.png</image:loc></url>\n</urlset>")
+    assert !s.index
+    assert !s.truncated
+    assert s.locs == ["https://a.test/1", "https://a.test/2"]
+}
+
+test "a sitemap index is marked, with or without a namespace prefix" {
+    let s = mapped("<sm:sitemapindex xmlns:sm=\"y\"><sm:sitemap><sm:loc>https://a.test/s1.xml</sm:loc></sm:sitemap></sm:sitemapindex>")
+    assert s.index
+    assert s.locs == ["https://a.test/s1.xml"]
+    let empty = mapped("<sitemapindex></sitemapindex>")
+    assert empty.index
+    assert empty.locs.is_empty()
+}
+
+test "entities, character numbers and CDATA are decoded once" {
+    let s = mapped("<urlset><url><loc>https://a.test/?a=1&amp;b=&#50;&#x33;&amp;amp;&apos;</loc></url><url><loc><![CDATA[https://a.test/c?x=1&y=2]]></loc></url><url><loc>https://a.test/&#x30C4;&bogus;&#0;&#xD800;&#99999999999;&</loc></url></urlset>")
+    assert s.locs == ["https://a.test/?a=1&b=23&amp;'", "https://a.test/c?x=1&y=2", "https://a.test/ツ&bogus;&#0;&#xD800;&#99999999999;&"]
+}
+
+test "external and recursive entities are never resolved" {
+    let s = mapped("<?xml version=\"1.0\"?><!DOCTYPE urlset [ <!ENTITY x SYSTEM \"file:///etc/passwd\"> <!ENTITY y \"&x;&x;>]\"> ]><urlset><url><loc>https://a.test/&x;/&y;</loc></url></urlset>")
+    assert s.locs == ["https://a.test/&x;/&y;"]
+}
+
+test "comments and processing instructions are not content" {
+    let s = mapped("<urlset><!-- <url><loc>https://a.test/no</loc></url> --><url><loc>https://a.test/<!-- c -->yes<?pi ?></loc></url></urlset>")
+    assert s.locs == ["https://a.test/yes"]
+}
+
+test "a broken file keeps what came before the break, never half a URL" {
+    for tail in ["<url><loc>https://a.test/hal", "<url><loc>https://a.test/hal<", "<url><loc", "<!-- open", "<![CDATA[x", "<url a=\"open><loc>", "</"] {
+        let s = mapped("<urlset><url><loc>https://a.test/ok</loc></url>$tail")
+        assert s.locs == ["https://a.test/ok"]
+    }
+    let unclosed = mapped("<urlset><url><loc>https://a.test/1</url><url><loc>https://a.test/2</loc></url></urlset>")
+    assert unclosed.locs == ["https://a.test/1", "https://a.test/2"]
+    // A raw `<` in an attribute spoils its own entry and nothing after it.
+    let stray = mapped("<urlset><url a=\"<x\"><loc>https://a.test/3</loc></url></nothing><url><loc>https://a.test/4</loc></url></urlset>")
+    assert stray.locs == ["https://a.test/4"]
+    let nested = mapped("<urlset><url><loc>https://a.test/<b>x</b></loc></url></urlset>")
+    assert nested.locs.is_empty()
+}
+
+test "plain text has one URL per line" {
+    let s = mapped("https://a.test/1\r\nhttp://a.test/2\n\nnot a url\nftp://a.test/3\nhttps://a.test/with space\n  HTTPS://a.test/4  \n")
+    assert s.locs == ["https://a.test/1", "http://a.test/2", "HTTPS://a.test/4"]
+    assert !s.index
+}
+
+test "an error page served as a sitemap lists nothing" {
+    assert mapped("<!DOCTYPE html><html><body><a href=\"https://a.test/\">home</a></body></html>").locs.is_empty()
+    assert mapped("Not Found").locs.is_empty()
+    assert mapped("").locs.is_empty()
+}
+
+test "limits on count, length and depth" {
+    let b = std.bytes.Bytes.new()
+    for i in 0..(SITEMAP_MAX_URLS + 5) { b.push_str("https://a.test/$i\n") }
+    let many = parse_sitemap(b.view_of())
+    assert many.locs.len() == SITEMAP_MAX_URLS
+    assert many.truncated
+    let long = std.bytes.Bytes.new()
+    long.push_str("<urlset><url><loc>https://a.test/")
+    for _ in 0..SITEMAP_MAX_LOC_BYTES { long.push_byte('a') }
+    long.push_str("</loc></url><url><loc>https://a.test/short</loc></url></urlset>")
+    assert parse_sitemap(long.view_of()).locs == ["https://a.test/short"]
+    let deep = std.bytes.Bytes.new()
+    for _ in 0..10_000 { deep.push_str("<url>") }
+    for _ in 0..10_000 { deep.push_str("</url>") }
+    assert parse_sitemap(deep.view_of()).locs.is_empty()
+}
+
+test "random bytes never trap the sitemap parser" (seed: u64, mut t: std.Tape) {
+    let words = ["<", ">", "/", "urlset", "url", "loc", "sitemap", "sitemapindex", ":", "!--", "-->", "![CDATA[", "]]>", "?", "!DOCTYPE", "[", "]", "\"", "'", "&", "#x", "amp", ";", "FF", " ", "\n", "https://", "a"]
+    for _ in 0..300 {
+        let b = std.bytes.Bytes.new()
+        if t.pick(2) == 0 { b.push_str("<urlset><url><loc>") }
+        for _ in 0..t.pick(60) {
+            if t.pick(8) == 0 { b.push_byte(t.pick(256).to_u8()) } else { b.push_str(words[t.pick(words.len())]) }
+        }
+        let s = parse_sitemap(b.view_of())
+        for loc in s.locs { assert !loc.is_empty() && loc.len() <= SITEMAP_MAX_LOC_BYTES }
+    }
+}
+
+test "the root element decides what a sitemap is" {
+    let pages = mapped("<urlset xmlns:x=\"y\"><x:sitemap><x:loc>https://a.test/ext.xml</x:loc></x:sitemap><url><loc>https://a.test/1</loc></url><x:url><x:loc>https://a.test/x</x:loc></x:url><x:wrap><url><loc>https://a.test/w</loc></url></x:wrap><sitemap><loc>https://a.test/s.xml</loc></sitemap></urlset>")
+    assert !pages.index
+    assert pages.locs == ["https://a.test/1"]
+    let index = mapped("<sitemapindex><url><loc>https://a.test/page</loc></url><sitemap><loc>https://a.test/s.xml</loc></sitemap></sitemapindex>")
+    assert index.index
+    assert index.locs == ["https://a.test/s.xml"]
+    assert mapped("<feed><url><loc>https://a.test/f</loc></url></feed>").locs.is_empty()
+}
+
+test "a giant loc is not held in memory" {
+    for filler in [0x61u8, 0xFF, 0x26] {
+        let b = std.bytes.Bytes.with_capacity(4_200_000)
+        b.push_str("<urlset><url><loc>https://a.test/")
+        for _ in 0..2_000_000 { b.push_byte(filler) }
+        b.push_str("<![CDATA[")
+        for _ in 0..2_000_000 { b.push_byte(filler) }
+        b.push_str("]]></loc></url><url><loc>  https://a.test/next  </loc></url></urlset>")
+        let data = b.view_of()
+        let before = std.perf.heap_bytes()
+        let s = parse_sitemap(data)
+        let used = std.perf.heap_bytes() - before
+        assert s.locs == ["https://a.test/next"]
+        std.test.assert_eq("bytes allocated for filler $filler, capped at 100000", std.num.min(used, 100_000), used)
+    }
+}

@@ -1,0 +1,277 @@
+/// One test for each defect an independent review found in the first version of the crawl core.
+namespace blood_scraper
+
+priv const REVIEW: str = "/review"
+
+priv fn across(limits: CrawlLimits) -> CrawlSetup { CrawlSetup { seed: "https://a.test/seed", any_host: true, limits: limits } }
+
+priv fn state_of(c: Crawl, url: str) -> Option<PageState> {
+    if c.frontier().page(url) is .Some(p) { .Some(p.state) } else { .None }
+}
+
+priv fn fetch(url: str, depth: u64 = 1) -> CrawlNext { .Fetch { url: url.clone(), depth: depth } }
+
+priv fn die_with_seed_active(setup: CrawlSetup) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(REVIEW, setup, 0)?
+    defer c.close()
+    assert c.add("https://b.test/fresh", 1, 5)?
+    assert c.set_delay("https://a.test/", 30_000)?
+    assert c.next(0)? == fetch("https://a.test/seed", 0)
+}
+
+test "an interrupted page keeps its budget slot while another host is ready" {
+    provide { std.sys.MemFs } {
+        let setup = across(CrawlLimits { max_pages: 1 })
+        die_with_seed_active(setup)?
+        let c = Crawl.open(REVIEW, setup, 1_000)?
+        defer c.close()
+        assert c.next(1_000)? == .Wait { until_ms: 31_000 }
+        assert c.next(31_000)? == fetch("https://a.test/seed", 0)
+        assert c.done(CrawlVisit { url: "https://a.test/seed", matches: 1 }, 31_000)?
+        assert c.next(99_000)? == .Stop(.Budget)
+    }
+}
+
+priv fn die_after_going_dry(setup: CrawlSetup) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(REVIEW, setup, 0)?
+    defer c.close()
+    assert c.add("https://b.test/dry", 1, 10)?
+    assert c.add("https://b.test/fresh", 1, 3)?
+    assert c.set_delay("https://a.test/", 30_000)?
+    assert c.next(0)? == fetch("https://a.test/seed", 0)
+    assert c.next(0)? == fetch("https://b.test/dry")
+    assert c.done(CrawlVisit { url: "https://b.test/dry" }, 10)?
+}
+
+test "an interrupted page is finished first after the crawl went dry" {
+    provide { std.sys.MemFs } {
+        let setup = across(CrawlLimits { patience: 1 })
+        die_after_going_dry(setup)?
+        let c = Crawl.open(REVIEW, setup, 1_000)?
+        defer c.close()
+        assert c.next(1_000)? == .Wait { until_ms: 31_000 }
+        assert c.next(31_000)? == fetch("https://a.test/seed", 0)
+        assert c.done(CrawlVisit { url: "https://a.test/seed" }, 31_000)?
+        assert c.next(99_000)? == .Stop(.Dry)
+    }
+}
+
+priv fn quick() -> CrawlSetup { across(CrawlLimits { delay_ms: 0, patience: 0 }) }
+
+priv fn die_with_two_active(setup: CrawlSetup) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(REVIEW, setup, 0)?
+    defer c.close()
+    assert c.add("https://a.test/other", 1, 1)?
+    assert c.next(0)? == fetch("https://a.test/seed", 0)
+    assert c.next(0)? == fetch("https://a.test/other")
+}
+
+/// Take the one page that may run alone, then die.
+priv fn die_retaking(setup: CrawlSetup, url: str, depth: u64) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(REVIEW, setup, 0)?
+    defer c.close()
+    assert c.next(1)? == fetch(url, depth)
+    assert c.next(1)? == .Idle
+}
+
+test "a crash blames only the page that ran alone" {
+    provide { std.sys.MemFs } {
+        let setup = quick()
+        die_with_two_active(setup)?
+        die_retaking(setup, "https://a.test/seed", 0)?
+        die_retaking(setup, "https://a.test/seed", 0)?
+        let c = Crawl.open(REVIEW, setup, 0)?
+        defer c.close()
+        assert state_of(c, "https://a.test/seed") == .Some(.Failed)
+        assert c.next(1)? == fetch("https://a.test/other")
+    }
+}
+
+test "a redirect never discards a page in progress" {
+    provide { std.sys.MemFs } {
+        let c = Crawl.open(REVIEW, across(CrawlLimits { delay_ms: 0, patience: 0, max_pages: 2 }), 0)?
+        defer c.close()
+        assert c.add("https://a.test/b", 1, 2)?
+        assert c.add("https://a.test/c", 1, 1)?
+        assert c.next(0)? == fetch("https://a.test/seed", 0)
+        assert c.next(0)? == fetch("https://a.test/b")
+        assert c.done(CrawlVisit { url: "https://a.test/seed", landed: "https://a.test/b", matches: 1 }, 0)?
+        assert state_of(c, "https://a.test/b") == .Some(.Active)
+        assert c.next(0)? == .Stop(.Budget)
+        assert c.done(CrawlVisit { url: "https://a.test/b", matches: 1 }, 0)?
+    }
+}
+
+priv fn finish_two(setup: CrawlSetup) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(REVIEW, setup, 0)?
+    defer c.close()
+    assert c.add("https://a.test/b", 1, 1)?
+    assert c.next(0)? == fetch("https://a.test/seed", 0)
+    assert c.done(CrawlVisit { url: "https://a.test/seed", matches: 1 }, 0)?
+    assert c.next(0)? == fetch("https://a.test/b")
+    assert c.done(CrawlVisit { url: "https://a.test/b", matches: 1 }, 0)?
+}
+
+test "a newline-terminated line that fails its checksum is corruption, the last one too" {
+    provide { std.sys.MemFs } {
+        let setup = quick()
+        finish_two(setup)?
+        let good = std.sys.Fs.read_text(REVIEW)?
+        let lines = good.split("\n")
+        let count: u64 = lines.len() - 1
+        // The newline between the last two records becomes `!`, and the last line keeps its own newline.
+        let last: view str = lines[count - 1]
+        let joined = good.replace("\n$last\n", "!$last\n")
+        assert joined != good
+        let got: Result<CrawlReplay, CrawlError> = try replay_crawl(std.bytes.of_str(joined).view_of())
+        assert got is .Err(e) && e == .Corrupt { line: count - 1 }
+        std.sys.write_text(REVIEW, joined)?
+        let opened: Result<u64, CrawlError> = try {
+            let c = Crawl.open(REVIEW, setup, 0)?
+            c.close()
+            0
+        }
+        assert opened == .Err(.Corrupt { line: count - 1 })
+        assert std.sys.Fs.read_text(REVIEW)? == joined
+    }
+}
+
+priv fn paced() -> Frontier {
+    let f = Frontier.new(CrawlScope { host: "a.test", port: .None }, CrawlLimits { delay_ms: 100, patience: 0 })
+    assert f.add("https://a.test/a", 0, 3)
+    assert f.add("https://a.test/b", 0, 2)
+    assert f.add("https://a.test/c", 0, 1)
+    f
+}
+
+test "a skip gives time back only to its own latest reservation" {
+    // A skips after B reserved: B's deadline stands.
+    let first = paced()
+    assert first.take(0) == fetch("https://a.test/a", 0)
+    assert first.take(100) == fetch("https://a.test/b", 0)
+    assert first.skip("https://a.test/a")
+    assert first.take(101) == .Wait { until_ms: 200 }
+    // B skips after A finished: the delay after A's request stands.
+    let second = paced()
+    assert second.take(0) == fetch("https://a.test/a", 0)
+    assert second.take(100) == fetch("https://a.test/b", 0)
+    assert second.done("https://a.test/a", 1, 110)
+    assert second.skip("https://a.test/b")
+    assert second.take(111) == .Wait { until_ms: 210 }
+    // A finish that leaves the deadline where it was still counts.
+    let third = paced()
+    assert third.take(0) == fetch("https://a.test/a", 0)
+    assert third.take(100) == fetch("https://a.test/b", 0)
+    assert third.done("https://a.test/a", 1, 100)
+    assert third.skip("https://a.test/b")
+    assert third.take(101) == .Wait { until_ms: 200 }
+}
+
+priv fn finish_slow_seed(setup: CrawlSetup) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(REVIEW, setup, 0)?
+    defer c.close()
+    assert c.set_delay("https://a.test/", 30_000)?
+    assert c.next(0)? == fetch("https://a.test/seed", 0)
+    assert c.done(CrawlVisit { url: "https://a.test/seed", matches: 1, landed: "https://c.test/moved" }, 10)?
+}
+
+test "after a restart every requested host is paced, queued or not" {
+    provide { std.sys.MemFs } {
+        let setup = across(CrawlLimits { patience: 0, delay_ms: 100 })
+        finish_slow_seed(setup)?
+        let c = Crawl.open(REVIEW, setup, 500)?
+        defer c.close()
+        assert c.add("https://a.test/late", 1, 1)?
+        assert c.next(500)? == .Wait { until_ms: 30_500 }
+        // The host a redirect landed on was requested too.
+        assert c.add("https://c.test/late", 1, 2)?
+        assert c.next(500)? == .Wait { until_ms: 600 }
+    }
+}
+
+priv fn queue_deep(setup: CrawlSetup) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(REVIEW, setup, 0)?
+    defer c.close()
+    for (name, depth, score) in [("busy", 4u64, 0u64), ("d1", 1, 1), ("d2", 1, 2), ("d3", 1, 3), ("deep3", 3, 9), ("deep4", 4, 9)] {
+        assert c.add("https://a.test/$name", depth, score)?
+    }
+    assert c.next(0)? == fetch("https://a.test/seed", 0)
+    assert c.done(CrawlVisit { url: "https://a.test/seed", matches: 1 }, 0)?
+    assert c.next(0)? == fetch("https://a.test/deep3", 3)
+}
+
+test "lower limits on resume apply to what is already queued" {
+    provide { std.sys.MemFs } {
+        queue_deep(quick())?
+        let lower = across(CrawlLimits { delay_ms: 0, patience: 0, max_depth: 1, max_queue: 2 })
+        {
+            let c = Crawl.open(REVIEW, lower, 0)?
+            defer c.close()
+            // The interrupted page is kept, though it is too deep and the queue is full without it.
+            assert state_of(c, "https://a.test/deep3") == .Some(.Queued)
+            assert state_of(c, "https://a.test/deep4") == .None
+            assert state_of(c, "https://a.test/busy") == .None
+            assert state_of(c, "https://a.test/d1") == .None
+            assert c.frontier().queued_count() == 3
+            // The kept interrupted page takes no room from new links.
+            assert !c.add("https://a.test/worse", 1, 0)?
+            assert c.add("https://a.test/better", 1, 9)?
+            assert c.frontier().queued_count() == 3
+        }
+        let data = std.sys.Fs.read(REVIEW)?
+        let replay = replay_crawl(data.view_of())?
+        let .Some(f) = move replay.frontier.clone() else { assert false; return }
+        assert f.queued_count() == 3
+        assert f.page("https://a.test/d1") == .None
+        assert f.page("https://a.test/better") is .Some(_)
+        // Raising a limit does not bring dropped pages back.
+        let c = Crawl.open(REVIEW, quick(), 0)?
+        defer c.close()
+        assert state_of(c, "https://a.test/deep4") == .None
+    }
+}
+
+test "a delay learned after a page started applies to the next one" {
+    let f = paced()
+    assert f.take(0) == fetch("https://a.test/a", 0)
+    // The usual order: take a page, read the host's robots.txt, set its delay.
+    assert f.apply(.Delay { host: "a.test", ms: 30_000 })
+    assert f.take(100) == .Wait { until_ms: 30_000 }
+}
+
+priv fn die_with_two_of_three(setup: CrawlSetup) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(REVIEW, setup, 0)?
+    defer c.close()
+    assert c.add("https://a.test/b", 1, 2)?
+    assert c.add("https://a.test/c", 1, 1)?
+    assert c.next(0)? == fetch("https://a.test/seed", 0)
+    assert c.next(0)? == fetch("https://a.test/b")
+}
+
+test "an interrupted page that a redirect lands on keeps its budget slot" {
+    provide { std.sys.MemFs } {
+        let setup = across(CrawlLimits { delay_ms: 0, patience: 0, max_pages: 2 })
+        die_with_two_of_three(setup)?
+        let c = Crawl.open(REVIEW, setup, 0)?
+        defer c.close()
+        assert c.next(1)? == fetch("https://a.test/seed", 0)
+        assert c.done(CrawlVisit { url: "https://a.test/seed", landed: "https://a.test/b", matches: 1 }, 1)?
+        assert state_of(c, "https://a.test/b") == .Some(.Skipped)
+        // Two pages were requested before the crash, so the third may not start.
+        assert c.next(2)? == .Stop(.Budget)
+    }
+}
+
+test "a page refused when it is started again frees its budget slot" {
+    provide { std.sys.MemFs } {
+        let setup = across(CrawlLimits { delay_ms: 0, patience: 0, max_pages: 2 })
+        die_with_two_of_three(setup)?
+        let c = Crawl.open(REVIEW, setup, 0)?
+        defer c.close()
+        assert c.next(1)? == fetch("https://a.test/seed", 0)
+        assert c.done(CrawlVisit { url: "https://a.test/seed", matches: 1 }, 1)?
+        assert c.next(2)? == fetch("https://a.test/b")
+        assert c.skip("https://a.test/b")?
+        assert c.next(3)? == fetch("https://a.test/c")
+    }
+}

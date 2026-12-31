@@ -1,0 +1,251 @@
+namespace blood_scraper
+
+priv fn rules_for(text: str, agent: str = "blood-scraper") -> RobotsPolicy {
+    parse_robots(std.bytes.of_str(text).view_of(), agent)
+}
+
+/// RFC 9309 section 5.1.
+priv const RFC_SIMPLE: str = "User-Agent: *\nDisallow: *.gif$\nDisallow: /example/\nAllow: /publications/\n\nUser-Agent: foobot\nDisallow:/\nAllow:/example/page.html\nAllow:/example/allowed.gif\n\nUser-Agent: barbot\nUser-Agent: bazbot\nDisallow: /example/page.html\n\nUser-Agent: quxbot\n\nEOF\n"
+
+test "RFC 9309 section 5.1: the star group" {
+    let p = rules_for(RFC_SIMPLE, "otherbot")
+    assert !p.allows("https://www.example.com/a/b.gif")
+    assert p.allows("https://www.example.com/a/b.gif?x=1")
+    assert !p.allows("https://www.example.com/example/")
+    assert !p.allows("https://www.example.com/example/page.html")
+    assert p.allows("https://www.example.com/publications/")
+    assert p.allows("https://www.example.com/publications/figure.gif")
+    assert p.allows("https://www.example.com/")
+}
+
+test "RFC 9309 section 5.1: a named group replaces the star group" {
+    let p = rules_for(RFC_SIMPLE, "foobot")
+    assert p.allows("/example/page.html")
+    assert p.allows("/example/allowed.gif")
+    assert !p.allows("/")
+    assert !p.allows("/publications/")
+    assert !p.allows("/example/other.html")
+    assert p.allows("/robots.txt")
+}
+
+test "RFC 9309 section 5.1: two agents share a group, and an empty group allows all" {
+    for agent in ["barbot", "bazbot", "BazBot"] {
+        let p = rules_for(RFC_SIMPLE, agent)
+        assert !p.allows("/example/page.html")
+        assert p.allows("/example/other.gif")
+    }
+    let q = rules_for(RFC_SIMPLE, "quxbot")
+    assert q.allows("/example/page.html")
+    assert q.allows("/a.gif")
+}
+
+test "RFC 9309 section 5.2: the longest match wins" {
+    let p = rules_for("User-Agent: foobot\nAllow: /example/page/\nDisallow: /example/page/disallowed.gif\n", "foobot")
+    assert p.allows("https://example.com/example/page/")
+    assert p.allows("https://example.com/example/page/x.gif")
+    assert !p.allows("https://example.com/example/page/disallowed.gif")
+}
+
+test "RFC 9309 section 2.2.1: groups for the same agent are combined" {
+    let p = rules_for("user-agent: ExampleBot\ndisallow: /foo\ndisallow: /bar\n\nuser-agent: *\ndisallow: /qux\n\nuser-agent: ExampleBot\ndisallow: /baz\n", "examplebot")
+    assert !p.allows("/foo")
+    assert !p.allows("/bar")
+    assert !p.allows("/baz")
+    assert p.allows("/qux")
+}
+
+test "RFC 9309 section 2.2.2: percent-encoding before comparison" {
+    let p = rules_for("User-agent: *\nDisallow: /foo/bar?baz=quz\n")
+    assert !p.allows("/foo/bar?baz=quz")
+    let url = rules_for("User-agent: *\nDisallow: /foo/bar?baz=https://foo.bar\n")
+    assert !url.allows("/foo/bar?baz=https%3A%2F%2Ffoo.bar")
+    assert !url.allows("/foo/bar?baz=https://foo.bar")
+    let raw = rules_for("User-agent: *\nDisallow: /foo/bar/ツ\n")
+    assert !raw.allows("/foo/bar/%E3%83%84")
+    assert !raw.allows("/foo/bar/%e3%83%84")
+    assert !raw.allows("https://example.com/foo/bar/ツ")
+    let escaped = rules_for("User-agent: *\nDisallow: /foo/bar/%E3%83%84\n")
+    assert !escaped.allows("/foo/bar/ツ")
+    let unreserved = rules_for("User-agent: *\nDisallow: /foo/bar/%62%61%7A\n")
+    assert !unreserved.allows("/foo/bar/baz")
+    // A reserved character in a path is not the same as its encoded form.
+    assert rules_for("User-agent: *\nDisallow: /a/b\n").allows("/a%2Fb")
+}
+
+test "RFC 9309 section 2.2.3: comments, end anchor, wildcard and literal specials" {
+    let p = rules_for("User-agent: * # everyone\n# a comment line\nDisallow: / # comment in line\nAllow: /this/path/exactly$\nAllow: /that/*/exactly\n")
+    assert p.allows("/this/path/exactly")
+    assert !p.allows("/this/path/exactly/not")
+    assert p.allows("/that/a/b/exactly")
+    assert p.allows("/that/x/exactly/and-more")
+    assert !p.allows("/that/exactly")
+    let q = rules_for("User-agent: *\nDisallow: /path/file-with-a-%2A.html\nDisallow: /path/foo-%24\n")
+    assert !q.allows("https://www.example.com/path/file-with-a-*.html")
+    assert q.allows("https://www.example.com/path/file-with-a-x.html")
+    assert !q.allows("https://www.example.com/path/foo-$")
+}
+
+test "wildcards match without backtracking over the whole path" {
+    let p = rules_for("User-agent: *\nDisallow: /a*b*c$\nDisallow: /**x\nDisallow: /m$$n\n")
+    assert !p.allows("/abbbcbc")
+    assert p.allows("/abbbcb")
+    assert !p.allows("/zzx")
+    assert !p.allows("/m$$n")
+    assert p.allows("/m")
+    let long = rules_for("User-agent: *\nDisallow: /*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b\n")
+    let path = std.bytes.Bytes.new()
+    path.push_byte('/')
+    for _ in 0..2_000 { path.push_byte('a') }
+    assert long.allows(path.into_str_lossy())
+}
+
+test "Allow wins a tie, and an empty Disallow blocks nothing" {
+    assert rules_for("User-agent: *\nDisallow: /p\nAllow: /p\n").allows("/p")
+    assert rules_for("User-agent: *\nAllow: /p\nDisallow: /p\n").allows("/p")
+    assert rules_for("User-agent: *\nDisallow:\n").allows("/anything")
+    let named = rules_for("User-agent: blood-scraper\nDisallow:\n\nUser-agent: *\nDisallow: /\n")
+    assert named.allows("/x")
+}
+
+test "BOM, CRLF, bare CR, letter case and version suffixes" {
+    let p = rules_for("\u{FEFF}USER-AGENT : Blood-Scraper/2.0\r\nDISALLOW :  /private  \r\ncrawl-delay: 2.5\rSitemap: https://a.test/s.xml\r\n")
+    assert !p.allows("/private/x")
+    assert p.crawl_delay_ms == .Some(2_500)
+    assert p.sitemaps == ["https://a.test/s.xml"]
+    assert rules_for("User-agent: blood\nDisallow: /\n").allows("/x")
+}
+
+test "other records do not end a group, and rules before any agent are ignored" {
+    let p = rules_for("Disallow: /early\nUser-agent: blood-scraper\nSitemap: https://a.test/1.xml\nCrawl-delay: 3\nHost: a.test\nUser-agent: other\nDisallow: /x\n")
+    assert p.allows("/early")
+    assert !p.allows("/x")
+    assert p.crawl_delay_ms == .Some(3_000)
+}
+
+test "crawl-delay takes the largest value of the groups that apply, and ignores nonsense" {
+    let p = rules_for("User-agent: *\nCrawl-delay: 30\n\nUser-agent: blood-scraper\nCrawl-delay: 1\nDisallow: /a\nCrawl-delay: .5\nCrawl-delay: -9\nCrawl-delay: soon\n")
+    assert p.crawl_delay_ms == .Some(1_000)
+    assert rules_for("User-agent: *\nCrawl-delay: 99999999999999999999999999\n").crawl_delay_ms == .Some(86_400_000)
+    assert rules_for("User-agent: *\nCrawl-delay: .\n").crawl_delay_ms == .None
+}
+
+test "only the first 500 KiB are read, and a cut line is dropped" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("User-agent: *\nDisallow: /early\n")
+    while b.len() < ROBOTS_MAX_BYTES - 16 { b.push_str("#\n") }
+    while b.len() < ROBOTS_MAX_BYTES - 13 { b.push_byte('\n') }
+    // The limit falls after `Disallow: /la`.
+    b.push_str("Disallow: /late\nDisallow: /after\n")
+    let p = parse_robots(b.view_of(), "blood-scraper")
+    assert !p.allows("/early")
+    assert p.allows("/late")
+    assert p.allows("/lax")
+    assert p.allows("/after")
+}
+
+test "the fetch result decides the policy" {
+    let body = std.bytes.of_str("User-agent: *\nDisallow: /no\n")
+    assert !robots_policy(.Some(200), body.view_of(), "blood-scraper").allows("/no")
+    assert robots_policy(.Some(200), body.view_of(), "blood-scraper").allows("/yes")
+    for status in [400u16, 401, 403, 404, 410, 499] {
+        assert robots_policy(.Some(status), body.view_of(), "blood-scraper").allows("/no")
+    }
+    for status in [0u16, 301, 500, 503, 599] {
+        assert !robots_policy(.Some(status), body.view_of(), "blood-scraper").allows("/yes")
+    }
+    let gone = robots_policy(.None, body.view_of(), "blood-scraper")
+    assert gone.closed
+    assert !gone.allows("/yes")
+}
+
+test "random bytes never trap the parser or the matcher" (seed: u64, mut t: std.Tape) {
+    let words = ["user-agent", "disallow", "allow", "crawl-delay", "sitemap", ":", " ", "*", "$", "/", "%", "4", "f", "?", "#", "\n", "\r", "blood-scraper", "ツ", "."]
+    for _ in 0..200 {
+        let b = std.bytes.Bytes.new()
+        let path = std.bytes.Bytes.new()
+        path.push_byte('/')
+        for _ in 0..t.pick(60) {
+            if t.pick(8) == 0 { b.push_byte(t.pick(256).to_u8()) } else { b.push_str(words[t.pick(words.len())]) }
+        }
+        for _ in 0..t.pick(12) { path.push_str(words[t.pick(words.len())]) }
+        let p = parse_robots(b.view_of(), "blood-scraper")
+        assert p.allows("/robots.txt")
+        let _ = p.allows(path.into_str_lossy())
+    }
+}
+
+test "encoded characters are compared the same way before and after the question mark" {
+    let slash = rules_for("User-agent: *\nDisallow: /*%2F\n")
+    assert !slash.allows("https://a.test/q=%2F")
+    assert !slash.allows("https://a.test/?q=%2F")
+    let url = rules_for("User-agent: *\nDisallow: /*https%3A%2F%2F\n")
+    assert !url.allows("https://a.test/out?url=https%3A%2F%2Fexample.org")
+    assert !url.allows("https://a.test/out/https%3A%2F%2Fexample.org")
+}
+
+test "a user-agent line names a token only when the token ends there" {
+    for other in ["ExampleBot2", "ExampleBot.evil", "ExampleBot;x", "ExampleBot(x)", "ExampleBot-news", "ExampleBo"] {
+        let p = rules_for("User-agent: *\nDisallow: /\n\nUser-agent: $other\nAllow: /\n", "ExampleBot")
+        assert !p.allows("/docs")
+    }
+    for ours in ["ExampleBot", "examplebot", "ExampleBot/1.0", "ExampleBot /1.0", "ExampleBot\t(+x)", "ExampleBot*"] {
+        let p = rules_for("User-agent: *\nDisallow: /\n\nUser-agent: $ours\nAllow: /\n", "ExampleBot")
+        assert p.allows("/docs")
+    }
+}
+
+test "429 closes the site like a server error" {
+    let p = robots_policy(.Some(429), std.bytes.of_str("").view_of(), "blood-scraper")
+    assert p.closed
+    assert !p.allows("/docs")
+}
+
+/// The matcher written the slow and obvious way: at each place, try each way to go on.
+priv fn slow_match(rule: [u8], path: [u8], i: u64, p: u64, query: u64) -> bool {
+    if i == rule.len() { return true }
+    let b = rule[i]
+    if b == '$' && i + 1 == rule.len() { return p == path.len() }
+    if b == '*' {
+        for next in p..(path.len() + 1) {
+            if slow_match(rule, path, i + 1, next, query) { return true }
+        }
+        return false
+    }
+    let width: u64 = 1
+    if p > query && b == '%' && i + 2 < rule.len() && rule[i + 1] == '2' && rule[i + 2] == 'F' {
+        b = '/'
+        width = 3
+    }
+    p < path.len() && path[p] == b && slow_match(rule, path, i + width, p + 1, query)
+}
+
+test "rules with encoded slashes agree with a matcher that tries every way" (seed: u64, mut t: std.Tape) {
+    let rule_words = ["a", "b", "/", "%2F", "?", "*", "="]
+    let path_words = ["a", "b", "/", "%2F", "?", "="]
+    for _ in 0..3_000 {
+        let rule = std.bytes.Bytes.new()
+        rule.push_byte('/')
+        for _ in 0..t.pick(7) { rule.push_str(rule_words[t.pick(rule_words.len())]) }
+        if t.pick(3) == 0 { rule.push_byte('$') }
+        let path = std.bytes.Bytes.new()
+        path.push_byte('/')
+        for _ in 0..t.pick(10) { path.push_str(path_words[t.pick(path_words.len())]) }
+        // The policy holds both strings in comparison form, so build them the way it does.
+        let written = rule.into_str_lossy()
+        let url = path.into_str_lossy()
+        let p = rules_for("User-agent: *\nDisallow: $written\n")
+        let form = if url.split("?").len() > 1 {
+            let mark: u64 = url.split("?")[0].len()
+            let head = url[0..mark].clone()
+            let tail = url[mark..].clone().replace("%2F", "/")
+            "$head$tail"
+        } else {
+            url.clone()
+        }
+        let text = p.rules[0].path.clone()
+        let split: Result<u64, std.NotFound> = try form.find_from("?", 0)
+        let query: u64 = if split is .Ok(q) { q } else { form.len() }
+        let expected = slow_match(std.bytes.of_str(text).view_of(), std.bytes.of_str(form).view_of(), 0, 0, query)
+        std.test.assert_eq("rule $written url $url", expected, !p.allows(url))
+    }
+}
