@@ -100,3 +100,49 @@ test "malformed HTML, raw text, comments, orphan cells and entities account exac
         let _ = fixture(source)
     }
 }
+
+test "Sphinx code nested in a list remains a code block and the list continues" {
+    let d = fixture("<ul><li><p>Before</p><div class='highlight-python3 notranslate'><div class=highlight><pre>  import <span>x</span>\n</pre></div></div><li>After</ul>")
+    assert d.blocks.len() == 3
+    assert d.blocks[1].kind == .Code { language: "python3" }
+    assert d.blocks[1].markdown == "```python3\n  import x\n```"
+    assert d.blocks[2].markdown == "- After"
+}
+
+test "story rows are separately citable and retain their links" {
+    let d = fixture("<table><tr class='athing submission'><td>1.</td><td><a href='one'>First</a></td></tr><tr><td colspan=2>discussion</td></tr><tr class=athing><td>2.</td><td><a href='two'>Last</a></td></tr></table>")
+    assert d.blocks.len() == 3
+    assert d.blocks[0].markdown == "1. [First](https://docs.test/guide/one)"
+    assert d.links[1].block == .Some(2)
+}
+
+test "in-page language switchers and contribution links remain discoverable" {
+    let d = fixture("<main><h1>Topic</h1><div class='vector-menu mw-portlet'><a href='/lang'>Languages</a></div><p>Body</p><section class='content-section article-footer'><a href='/feedback'>Help improve</a></section></main>")
+    assert d.markdown() == "# Topic\n\nBody"
+    assert d.links.len() == 2
+    assert d.links[1].block.is_none()
+}
+
+test "a long navigation menu cannot conceal an empty script application" {
+    let s = "<nav>${std.text.repeat("<a href='/login'>Go to sign in</a>", 100)}</nav><div id=root></div><script src='/app.js'></script>"
+    let d = fixture(s)
+    assert d.links.len() == 100
+    let c = Capture { step: .Http, status: 200, content_type: "text/html", url: "https://docs.test", body: std.bytes.of_str(s) }
+    assert assess(c).verdict == .NeedsJs
+}
+
+test "deep nesting returns a typed error without recursing" {
+    let body = std.bytes.of_str(std.text.repeat("<div>", 5000))
+    let result: Result<Document, dom.ParseError> = try extract_document(body, "https://docs.test/")
+    assert result is .Err(.DepthLimit { limit: 512 })
+    let nested = std.text.repeat("[", 5000)
+    let d = fixture("<script type='application/ld+json'>$nested</script><p>ok</p>")
+    assert d.markdown() == "ok"
+}
+
+test "five MiB page preserves the last byte and passes accounting" {
+    let text = std.text.repeat("0123456789abcdef", 327680)
+    let d = fixture("<p>$text</p>")
+    assert d.blocks.len() == 1
+    assert d.blocks[0].markdown == text
+}

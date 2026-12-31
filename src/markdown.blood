@@ -81,6 +81,7 @@ priv struct Draft {
 priv struct Writer {
     doc: Document
     draft: Draft = Draft {}
+    resume: Option<Draft> = .None
     headings: Vec<str> = Vec.filled(7, "")
     visible: std.bytes.Bytes = std.bytes.Bytes.new()
     hidden: u64 = 0
@@ -176,20 +177,42 @@ priv fn inline_marker(tag: str) -> str {
     match tag { "strong" | "b" => "**", "em" | "i" => "*", "code" | "kbd" => "`", _ => "" }
 }
 
+priv fn pre_language(tree: dom.Tree, plan: Selection, id: u64) -> str {
+    // Sphinx puts highlight-python3 on a wrapper above the highlighting div.
+    let i = id
+    for _ in 0..3 {
+        let hint = language_hint(tree, i)
+        if hint == "none" { return "" }
+        if !hint.is_empty() { return hint }
+        i = plan.regions[i].parent
+    }
+    ""
+}
+
 priv fn start_group(tree: dom.Tree, plan: Selection, id: u64, mut w: Writer) {
     let tag = tree.nodes()[id].tag
-    if w.draft.owner != 0 || !boundary(tag) { return }
+    if !boundary(tag) { return }
+    if layout_cell(tag, plan, id) {
+        push_collapsed(mut w.draft.out, " ")
+        push_collapsed(mut w.draft.plain, " ")
+        return
+    }
+    if w.draft.owner != 0 {
+        if (tag != "pre" && tag != "table") || !(w.draft.kind is .List || w.draft.kind is .Quote) { return }
+        if tag == "table" && plan.regions[id].layout { return }
+        w.resume = .Some(Draft { owner: w.draft.owner, kind: w.draft.kind.clone(), list_depth: w.draft.list_depth })
+    }
     finish_block(mut w)
     let level = heading_level(tag)
     w.draft.kind = match tag {
-        "pre" => .Code { language: language_hint(tree, id) },
+        "pre" => .Code { language: pre_language(tree, plan, id) },
         "ul" | "ol" => .List,
         "table" if !plan.regions[id].layout => .Table,
         "blockquote" => .Quote,
         _ => if level > 0 { .Heading { level } } else { .Paragraph },
     }
     if !(w.draft.kind is .Paragraph) { w.draft.owner = id }
-    w.draft.html_table = plan.regions[id].span
+    w.draft.html_table = plan.regions[id].span && !plan.regions[id].layout
 }
 
 priv fn open_format(tree: dom.Tree, plan: Selection, id: u64, mut d: Draft) {
@@ -199,6 +222,7 @@ priv fn open_format(tree: dom.Tree, plan: Selection, id: u64, mut d: Draft) {
         if tag == "code" && language.is_empty() { d.kind = .Code { language: language_hint(tree, id) } }
         return
     }
+    if boundary(tag) || tag == "li" || tag == "br" { push_collapsed(mut d.plain, " ") }
     if d.kind is .Table { table_open(tree, id, mut d) }
     else if tag == "ul" || tag == "ol" { d.list_depth += 1 }
     else if tag == "li" {

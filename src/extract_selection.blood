@@ -57,7 +57,8 @@ priv fn chrome(tag: str, labels: [str], role: str) -> bool {
         || role == "navigation" || role == "banner" || role == "contentinfo" || role == "search"
         || matches_label(labels, ["nav", "navbar", "navigation", "menu", "site-header", "site-footer", "sidebar",
             "breadcrumbs", "breadcrumb", "toc", "table-of-contents", "related", "advertisement", "cookie-banner",
-            "headerlink", "mw-editsection", "pagetop", "yclinks"])
+            "headerlink", "article-footer", "mw-editsection", "mw-portlet", "catlinks", "printfooter",
+            "vector-page-toolbar", "pagetop", "yclinks"])
 }
 
 priv fn app_root(tree: dom.Tree, id: u64) -> bool {
@@ -113,6 +114,8 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                     r.layout = role == "presentation" || matches_label(labels, ["hnmain", "itemlist", "comment-tree"])
                     if above.table != 0 { plan.regions[above.table].layout = true }
                 }
+                // A repeating story/comment row is a listing laid out with a table.
+                if tag == "tr" && r.table != 0 && matches_label(labels, ["athing", "comtr"]) { plan.regions[r.table].layout = true }
                 if (tag == "td" || tag == "th") && r.table != 0 {
                     if span_value(tree, id, "colspan") != 1 || span_value(tree, id, "rowspan") != 1 { plan.regions[r.table].span = true }
                 }
@@ -154,6 +157,10 @@ priv fn analyse(tree: dom.Tree) -> Selection {
 
 priv fn span_value(tree: dom.Tree, id: u64, name: str) -> u64 {
     std.num.parse_u64(attr_value(tree, id, name)) ?? 1
+}
+
+priv fn layout_cell(tag: str, plan: Selection, id: u64) -> bool {
+    (tag == "td" || tag == "th") && plan.regions[plan.regions[id].table].layout
 }
 
 priv fn selected(plan: Selection, id: u64) -> bool {
