@@ -64,7 +64,7 @@ priv fn splits_paragraph(r: Region, d: Draft) -> bool {
 
 priv fn write_run(s: str, mut d: Draft) {
     push_collapsed(mut d.plain, s)
-    if !s.trim().is_empty() { settle(mut d) }
+    if !s.trim().is_empty() { break_item(mut d) }
     if d.kind is .Code { .. } {
         d.out.push_str(s)
     } else if d.table_pre > 0 {
@@ -168,7 +168,7 @@ pub fn extract_document(body: [u8], base: str) -> Document fails { dom.ParseErro
                 if tag == "br" && splits_paragraph(r, w.draft) { finish_block(mut w) }
                 open_format(tree, plan, id, mut w.draft)
                 if w.links[id].is_some() && link_markup(tree, id, r, w.draft) {
-                    settle(mut w.draft)
+                    break_item(mut w.draft)
                     w.draft.out.push_byte('[')
                 }
             }

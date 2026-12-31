@@ -196,7 +196,7 @@ priv fn table_close(tag: str, mut d: Draft) {
 
 /// Put text that follows a block edge inside a list item on its own line, so
 /// that two paragraphs of one item do not run into one word.
-priv fn settle(mut d: Draft) {
+priv fn break_item(mut d: Draft) {
     if !d.broken { return }
     d.broken = false
     if !(d.kind is .List) || d.out.len() <= d.item { return }
@@ -284,7 +284,7 @@ priv fn open_format(tree: dom.Tree, plan: Selection, id: u64, mut d: Draft) {
     if !d.html_table && !plan.regions[id].signature && plan.regions[id].visible > 0 && !plan.regions[id].structural {
         let mark = inline_marker(tag)
         if !mark.is_empty() {
-            settle(mut d)
+            break_item(mut d)
             d.marks += 1
             d.out.push_str(mark)
         }
