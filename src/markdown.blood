@@ -35,8 +35,13 @@ priv fn line(mut out: std.bytes.Bytes) {
 }
 
 priv fn language_hint(tree: dom.Tree, id: u64) -> str {
-    for cls in std.text.split_whitespace(attr_value(tree, id, "class")) {
-        for prefix in ["language-", "lang-", "highlight-", "source-"] {
+    let .Some(raw) = tree.attr(id, "class") else { return "" }
+    if raw.len() > 1024 { return "" }
+    let classes = raw.to_owned()
+    for cls in std.text.split_whitespace(classes) {
+        if matches_label([cls.clone()], ["python", "python3", "javascript", "typescript", "java", "rust", "bash",
+            "shell", "sql", "ruby", "cpp", "json", "yaml", "html", "css", "go", "js", "ts", "php"]) { return cls.clone() }
+        for prefix in ["language-", "lang-", "highlight-source-", "highlight-", "source-"] {
             if cls.starts_with(prefix) && cls.len() > prefix.len() && cls.len() <= 64 {
                 let name = cls[prefix.len()..]
                 let ok = true
@@ -74,6 +79,8 @@ priv struct Draft {
     origins: Vec<Origin> = []
     list_depth: u64 = 0
     html_table: bool = false
+    table_pre: u64 = 0
+    signature: bool = false
     rows: u64 = 0
     cells: u64 = 0
 }
@@ -92,26 +99,26 @@ priv struct Writer {
 priv fn finish_block(mut w: Writer) {
     let d = std.mem.replace(mut w.draft, Draft {})
     if d.origins.is_empty() { return }
-    let text = d.out.to_str() ?? ""
-    let markdown = match d.kind {
+    let Draft { kind, origins, out, plain: source, signature, .. } = move d
+    let text = out.into_str_lossy()
+    let markdown = match kind {
         .Code { language } => fenced(text, language),
         .Heading { level } => {
             for i in level.to_u64()..7 { w.headings[i] = "" }
             "${std.text.repeat("#", level.to_u64())} ${text.trim()}"
         },
         .Quote => "> ${text.trim().replace("\n", "\n> ")}",
-        _ => text.trim(),
+        _ => if signature { "`${text.trim()}`" } else { text.trim() },
     }
     let trail: Vec<str> = []
     for h in w.headings {
         if !h.is_empty() { trail.push(h.clone()) }
     }
-    let plain = (d.plain.to_str() ?? "").trim()
-    if d.kind is .Heading { level } { w.headings[level.to_u64()] = plain.clone() }
+    let plain = source.into_str_lossy().trim()
+    if kind is .Heading { level } { w.headings[level.to_u64()] = plain.clone() }
     w.visible += plain.len()
     let path = std.text.join(trail, " > ")
     w.written += path.len() + markdown.len()
-    let Draft { kind, origins, .. } = move d
     w.doc.blocks.push(Block { kind, origins, markdown, trail: path })
 }
 
@@ -126,6 +133,10 @@ priv fn table_open(tree: dom.Tree, id: u64, mut d: Draft) {
         match tag {
             "th" | "td" => d.out.push_str("<$tag${span_attribute(tree, id, "rowspan")}${span_attribute(tree, id, "colspan")}>"),
             "table" | "tr" | "caption" => d.out.push_str("<$tag>"),
+            "pre" => {
+                d.table_pre += 1
+                d.out.push_str("<pre>")
+            },
             "br" => d.out.push_str("<br>"),
             _ => { if boundary(tag) { push_collapsed(mut d.out, " ") } },
         }
@@ -150,6 +161,10 @@ priv fn table_close(tag: str, mut d: Draft) {
     if d.html_table {
         match tag {
             "table" | "tr" | "th" | "td" | "caption" => d.out.push_str("</$tag>"),
+            "pre" if d.table_pre > 0 => {
+                d.table_pre -= 1
+                d.out.push_str("</pre>")
+            },
             _ => {},
         }
         return
@@ -210,7 +225,7 @@ priv fn start_group(tree: dom.Tree, plan: Selection, id: u64, mut w: Writer) {
         _ => if level > 0 { .Heading { level } } else { .Paragraph },
     }
     if !(w.draft.kind is .Paragraph) { w.draft.owner = id }
-    w.draft.html_table = plan.regions[id].span && !plan.regions[id].layout
+    w.draft.html_table = plan.regions[id].needs_html && !plan.regions[id].layout
 }
 
 priv fn open_format(tree: dom.Tree, plan: Selection, id: u64, mut d: Draft) {
@@ -229,14 +244,15 @@ priv fn open_format(tree: dom.Tree, plan: Selection, id: u64, mut d: Draft) {
         let ordered = tree.nodes()[plan.regions[id].parent].tag == "ol"
         d.out.push_str(if ordered { "1. " } else { "- " })
     } else if tag == "br" || (d.kind is .Quote && boundary(tag)) { line(mut d.out) }
-    if !d.html_table && plan.regions[id].visible > 0 && !plan.regions[id].structural {
+    if tag == "dt" && plan.regions[id].signature && d.owner == 0 { d.signature = true }
+    if !d.html_table && !plan.regions[id].signature && plan.regions[id].visible > 0 && !plan.regions[id].structural {
         d.out.push_str(inline_marker(tag))
     }
 }
 
 priv fn close_format(tag: str, r: Region, mut d: Draft) {
     if d.kind is .Code { .. } { return }
-    if !d.html_table && r.visible > 0 && !r.structural { d.out.push_str(inline_marker(tag)) }
+    if !d.html_table && !r.signature && r.visible > 0 && !r.structural { d.out.push_str(inline_marker(tag)) }
     if d.kind is .Table { table_close(tag, mut d) }
     else if (tag == "ul" || tag == "ol") && d.list_depth > 0 {
         d.list_depth -= 1

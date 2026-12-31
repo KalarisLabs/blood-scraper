@@ -41,10 +41,16 @@ priv fn css_hidden(key: str, value: str) -> bool {
     if key == "display" { return value == "none" }
     if key == "visibility" { return value == "hidden" || value == "collapse" }
     if key == "content-visibility" { return value == "hidden" }
+    if key == "clip" && (value == "rect(0,0,0,0)" || value == "rect(0000)") { return true }
+    if key == "clip-path" && value == "inset(50%)" { return true }
     if key == "transform" {
         if value.contains("scale(0)") { return true }
-        for prefix in ["translatex(", "translatey(", "translate("] {
-            if value.starts_with(prefix) { return distant(value[prefix.len()..]) }
+        for prefix in ["translatex(", "translatey(", "translate(", "translate3d("] {
+            if value.starts_with(prefix) {
+                for offset in value[prefix.len()..].clone().split(",") {
+                    if distant(offset) { return true }
+                }
+            }
         }
     }
     match key {
@@ -72,6 +78,7 @@ priv fn distant(s: str) -> bool {
 
 priv fn hidden_element(tree: dom.Tree, id: u64) -> bool {
     if tree.has_attr(id, "hidden") || tree.attr(id, "aria-hidden") == .Some("true") { return true }
+    if tree.attr(id, "width") == .Some("0") && tree.attr(id, "height") == .Some("0") { return true }
     let .Some(raw) = tree.attr(id, "style") else { return false }
     let style = std.text.ascii_lower_str(raw.to_owned())
     let out = std.bytes.Bytes.new()

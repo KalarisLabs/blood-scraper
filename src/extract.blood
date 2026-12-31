@@ -32,7 +32,7 @@ priv fn record_link(tree: dom.Tree, id: u64, base: str, mut w: Writer) {
 }
 
 priv fn link_markup(tree: dom.Tree, id: u64, r: Region, d: Draft) -> bool {
-    r.visible > 0 && !r.structural && !d.html_table && !(d.kind is .Code { .. })
+    r.visible > 0 && !r.structural && !r.signature && !d.html_table && !(d.kind is .Code { .. })
         && !attr_value(tree, id, "href").starts_with("#")
 }
 
@@ -59,6 +59,8 @@ priv fn write_run(s: str, mut d: Draft) {
     push_collapsed(mut d.plain, s)
     if d.kind is .Code { .. } {
         d.out.push_str(s)
+    } else if d.table_pre > 0 {
+        html.escape_text_into(s, mut d.out)
     } else if d.html_table {
         push_collapsed(mut d.out, html.escape_text(s))
     } else if d.kind is .Table {
@@ -93,7 +95,7 @@ priv fn record_text(tree: dom.Tree, plan: Selection, id: u64, mut w: Writer) fai
             }
             if keep {
                 write_run(part, mut w.draft)
-                if has_text || w.draft.kind is .Code { .. } { w.draft.origins.push(origin) }
+                if has_text || w.draft.table_pre > 0 || w.draft.kind is .Code { .. } { w.draft.origins.push(origin) }
             } else if has_text {
                 w.doc.dropped.push(Dropped { origin, reason: if r.inert { .NotContent } else { .Boilerplate } })
             }
@@ -103,9 +105,9 @@ priv fn record_text(tree: dom.Tree, plan: Selection, id: u64, mut w: Writer) fai
 }
 
 priv fn data_kind(tree: dom.Tree, id: u64) -> str {
+    if tree.attr(id, "id") == .Some("__NEXT_DATA__") { return "__NEXT_DATA__" }
     let mime = std.text.ascii_lower_str(attr_value(tree, id, "type")).trim()
     if mime == "application/ld+json" || mime.starts_with("application/ld+json;") { return "JSON-LD" }
-    if tree.attr(id, "id") == .Some("__NEXT_DATA__") { return "__NEXT_DATA__" }
     ""
 }
 

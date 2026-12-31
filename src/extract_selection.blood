@@ -16,7 +16,8 @@ priv struct Region {
     in_main: bool = false
     in_article: bool = false
     visible: u64 = 0
-    span: bool = false
+    needs_html: bool = false
+    signature: bool = false
     layout: bool = false
     table: u64 = 0
     anchor: u64 = 0
@@ -92,6 +93,7 @@ priv fn analyse(tree: dom.Tree) -> Selection {
             }
             if !r.hidden && !r.inert {
                 let labels = std.text.split_whitespace(std.text.ascii_lower_str("${attr_value(tree, id, "class")} ${attr_value(tree, id, "id")}"))
+                r.signature = above.signature || (tag == "dt" && matches_label(labels, ["sig", "sig-object"]))
                 let role = attr_value(tree, id, "role")
                 let schema = attr_value(tree, id, "itemtype")
                 let comment = matches_label(labels, ["comments", "comment", "comment-body", "comment-tree", "comment-list", "commtext", "comtr", "reply", "replies", "discussion", "forum", "thread", "post-body"]) || schema.ends_with("/Comment") || schema.ends_with("/DiscussionForumPosting")
@@ -109,8 +111,9 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                 }
                 // A repeating story/comment row is a listing laid out with a table.
                 if tag == "tr" && r.table != 0 && matches_label(labels, ["athing", "comtr"]) { plan.regions[r.table].layout = true }
-                if (tag == "td" || tag == "th") && r.table != 0 {
-                    if span_value(tree, id, "colspan") != 1 || span_value(tree, id, "rowspan") != 1 { plan.regions[r.table].span = true }
+                if r.table != 0 && (tag == "pre" || ((tag == "td" || tag == "th")
+                    && (span_value(tree, id, "colspan") != 1 || span_value(tree, id, "rowspan") != 1))) {
+                    plan.regions[r.table].needs_html = true
                 }
                 if !r.boilerplate {
                     forum = forum || comment
