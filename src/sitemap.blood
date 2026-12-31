@@ -147,15 +147,36 @@ priv fn local_name(name: str) -> str {
 
 priv fn prefix_of(name: str) -> str { name[0..(name.len() - local_name(name).len())].clone() }
 
-/// Only the sitemap's own `loc`, directly inside `url` or `sitemap`, and not `image:loc` or the like.
-priv fn is_page_loc(name: str, parent: str) -> bool {
-    local_name(name) == "loc" && prefix_of(name) == prefix_of(parent)
-        && (local_name(parent) == "url" || local_name(parent) == "sitemap")
+/// An element that is still open.
+priv struct Open {
+    name: str
+    /// It and every element around it have the root's prefix. Others are extensions and are ignored.
+    ours: bool
+}
+
+/// The text of one `loc`. No more than `SITEMAP_MAX_LOC_BYTES` of it are ever held.
+priv struct Loc {
+    text: std.bytes.Bytes
+    /// It is longer than that, so the whole location is dropped.
+    over: bool = false
+}
+
+priv fn add_byte(mut loc: Loc, b: u8) {
+    if loc.over || (loc.text.len() == 0 && is_xml_space(b)) { return }
+    if loc.text.len() < SITEMAP_MAX_LOC_BYTES {
+        loc.text.push_byte(b)
+    } else if !is_xml_space(b) {
+        loc.over = true
+    }
 }
 
 priv fn scan_xml(data: [u8], mut out: Sitemap) {
-    let open: Vec<str> = []
-    let text = std.bytes.Bytes.new()
+    let open: Vec<Open> = []
+    let loc = Loc { text: std.bytes.Bytes.new() }
+    // The first element says what the file is: `urlset` lists `url`s and `sitemapindex` lists `sitemap`s.
+    let rooted = false
+    let prefix = ""
+    let entry = ""
     // Set while inside an accepted `loc`.
     let taking = false
     let at: u64 = 0
@@ -164,14 +185,16 @@ priv fn scan_xml(data: [u8], mut out: Sitemap) {
             let stop = at
             while stop < data.len() && data[stop] != '<' { stop += 1 }
             // Text that runs to the end of the file has no closing tag and may be half a URL.
-            if taking { push_decoded(mut text, data[at..stop]) }
+            if taking { push_decoded(mut loc, data[at..stop]) }
             at = stop
         } else if begins(data, at, "<!--") {
             let .Some(stop) = find_mark(data, at + 4, "-->") else { return }
             at = stop + 3
         } else if begins(data, at, "<![CDATA[") {
             let .Some(stop) = find_mark(data, at + 9, "]]>") else { return }
-            if taking { text.push_bytes(data[(at + 9)..stop]) }
+            if taking {
+                for b in data[(at + 9)..stop] { add_byte(mut loc, b) }
+            }
             at = stop + 3
         } else if begins(data, at, "<?") {
             let .Some(stop) = find_mark(data, at + 2, "?>") else { return }
@@ -183,11 +206,11 @@ priv fn scan_xml(data: [u8], mut out: Sitemap) {
             at = tag.next
             // Close the nearest open element of this name. A close tag that matches nothing is ignored.
             let depth: u64 = open.len()
-            while depth > 0 && open[depth - 1] != tag.name { depth -= 1 }
+            while depth > 0 && open[depth - 1].name != tag.name { depth -= 1 }
             if depth == 0 { continue }
             if taking {
                 taking = false
-                if !keep(mut out, text.view_of()) { return }
+                if !loc.over && !keep(mut out, loc.text.view_of()) { return }
             }
             open.truncate(depth - 1)
         } else {
@@ -195,34 +218,43 @@ priv fn scan_xml(data: [u8], mut out: Sitemap) {
             at = tag.next
             // A `loc` that holds an element is broken, so its text is not trusted.
             taking = false
-            if tag.self_closing { continue }
-            if open.len() == 0 && local_name(tag.name) == "sitemapindex" { out.index = true }
-            let depth: u64 = open.len()
-            if depth > 0 && is_page_loc(tag.name, open[depth - 1]) {
-                taking = true
-                text.clear()
-                if local_name(open[depth - 1]) == "sitemap" { out.index = true }
+            if !rooted {
+                rooted = true
+                prefix = prefix_of(tag.name)
+                let root = local_name(tag.name)
+                out.index = root == "sitemapindex"
+                if out.index { entry = "sitemap" } else if root == "urlset" { entry = "url" }
             }
-            if depth < MAX_DEPTH { open.push(tag.name.clone()) }
+            if tag.self_closing { continue }
+            let depth: u64 = open.len()
+            // Elements past `MAX_DEPTH` are not tracked, so the parent of one is unknown.
+            if depth >= MAX_DEPTH { continue }
+            let ours = prefix_of(tag.name) == prefix && (depth == 0 || open[depth - 1].ours)
+            if ours && depth > 0 && local_name(tag.name) == "loc" && local_name(open[depth - 1].name) == entry {
+                taking = true
+                loc.text.clear()
+                loc.over = false
+            }
+            open.push(Open { name: tag.name.clone(), ours: ours })
         }
     }
 }
 
-priv fn push_utf8_of(mut out: std.bytes.Bytes, c: u32) {
+priv fn push_utf8_of(mut out: Loc, c: u32) {
     if c < 0x80 {
-        out.push_byte(c.to_u8())
+        add_byte(mut out, c.to_u8())
     } else if c < 0x800 {
-        out.push_byte((0xC0 + c / 64).to_u8())
-        out.push_byte((0x80 + c % 64).to_u8())
+        add_byte(mut out, (0xC0 + c / 64).to_u8())
+        add_byte(mut out, (0x80 + c % 64).to_u8())
     } else if c < 0x10000 {
-        out.push_byte((0xE0 + c / 4096).to_u8())
-        out.push_byte((0x80 + c / 64 % 64).to_u8())
-        out.push_byte((0x80 + c % 64).to_u8())
+        add_byte(mut out, (0xE0 + c / 4096).to_u8())
+        add_byte(mut out, (0x80 + c / 64 % 64).to_u8())
+        add_byte(mut out, (0x80 + c % 64).to_u8())
     } else {
-        out.push_byte((0xF0 + c / 262_144).to_u8())
-        out.push_byte((0x80 + c / 4096 % 64).to_u8())
-        out.push_byte((0x80 + c / 64 % 64).to_u8())
-        out.push_byte((0x80 + c % 64).to_u8())
+        add_byte(mut out, (0xF0 + c / 262_144).to_u8())
+        add_byte(mut out, (0x80 + c / 4096 % 64).to_u8())
+        add_byte(mut out, (0x80 + c / 64 % 64).to_u8())
+        add_byte(mut out, (0x80 + c % 64).to_u8())
     }
 }
 
@@ -262,9 +294,9 @@ priv fn entity(name: str) -> Option<u32> {
 }
 
 /// Append `text` with its entities decoded. An unknown one is left as written.
-priv fn push_decoded(mut out: std.bytes.Bytes, text: [u8]) {
+priv fn push_decoded(mut out: Loc, text: [u8]) {
     let i: u64 = 0
-    while i < text.len() {
+    while i < text.len() && !out.over {
         if text[i] == '&' {
             let semi = i + 1
             let limit: u64 = std.num.min(text.len(), i + 12)
@@ -275,7 +307,7 @@ priv fn push_decoded(mut out: std.bytes.Bytes, text: [u8]) {
                 continue
             }
         }
-        out.push_byte(text[i])
+        add_byte(mut out, text[i])
         i += 1
     }
 }

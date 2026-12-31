@@ -88,3 +88,30 @@ test "random bytes never trap the sitemap parser" (seed: u64, mut t: std.Tape) {
         for loc in s.locs { assert !loc.is_empty() && loc.len() <= SITEMAP_MAX_LOC_BYTES }
     }
 }
+
+test "the root element decides what a sitemap is" {
+    let pages = mapped("<urlset xmlns:x=\"y\"><x:sitemap><x:loc>https://a.test/ext.xml</x:loc></x:sitemap><url><loc>https://a.test/1</loc></url><x:url><x:loc>https://a.test/x</x:loc></x:url><x:wrap><url><loc>https://a.test/w</loc></url></x:wrap><sitemap><loc>https://a.test/s.xml</loc></sitemap></urlset>")
+    assert !pages.index
+    assert pages.locs == ["https://a.test/1"]
+    let index = mapped("<sitemapindex><url><loc>https://a.test/page</loc></url><sitemap><loc>https://a.test/s.xml</loc></sitemap></sitemapindex>")
+    assert index.index
+    assert index.locs == ["https://a.test/s.xml"]
+    assert mapped("<feed><url><loc>https://a.test/f</loc></url></feed>").locs.is_empty()
+}
+
+test "a giant loc is not held in memory" {
+    for filler in [0x61u8, 0xFF, 0x26] {
+        let b = std.bytes.Bytes.with_capacity(4_200_000)
+        b.push_str("<urlset><url><loc>https://a.test/")
+        for _ in 0..2_000_000 { b.push_byte(filler) }
+        b.push_str("<![CDATA[")
+        for _ in 0..2_000_000 { b.push_byte(filler) }
+        b.push_str("]]></loc></url><url><loc>  https://a.test/next  </loc></url></urlset>")
+        let data = b.view_of()
+        let before = std.perf.heap_bytes()
+        let s = parse_sitemap(data)
+        let used = std.perf.heap_bytes() - before
+        assert s.locs == ["https://a.test/next"]
+        std.test.assert_eq("bytes allocated for filler $filler, capped at 100000", std.num.min(used, 100_000), used)
+    }
+}

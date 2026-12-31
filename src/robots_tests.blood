@@ -147,7 +147,7 @@ test "the fetch result decides the policy" {
     let body = std.bytes.of_str("User-agent: *\nDisallow: /no\n")
     assert !robots_policy(.Some(200), body.view_of(), "blood-scraper").allows("/no")
     assert robots_policy(.Some(200), body.view_of(), "blood-scraper").allows("/yes")
-    for status in [400u16, 401, 403, 404, 410, 429, 499] {
+    for status in [400u16, 401, 403, 404, 410, 499] {
         assert robots_policy(.Some(status), body.view_of(), "blood-scraper").allows("/no")
     }
     for status in [0u16, 301, 500, 503, 599] {
@@ -171,5 +171,81 @@ test "random bytes never trap the parser or the matcher" (seed: u64, mut t: std.
         let p = parse_robots(b.view_of(), "blood-scraper")
         assert p.allows("/robots.txt")
         let _ = p.allows(path.into_str_lossy())
+    }
+}
+
+test "encoded characters are compared the same way before and after the question mark" {
+    let slash = rules_for("User-agent: *\nDisallow: /*%2F\n")
+    assert !slash.allows("https://a.test/q=%2F")
+    assert !slash.allows("https://a.test/?q=%2F")
+    let url = rules_for("User-agent: *\nDisallow: /*https%3A%2F%2F\n")
+    assert !url.allows("https://a.test/out?url=https%3A%2F%2Fexample.org")
+    assert !url.allows("https://a.test/out/https%3A%2F%2Fexample.org")
+}
+
+test "a user-agent line names a token only when the token ends there" {
+    for other in ["ExampleBot2", "ExampleBot.evil", "ExampleBot;x", "ExampleBot(x)", "ExampleBot-news", "ExampleBo"] {
+        let p = rules_for("User-agent: *\nDisallow: /\n\nUser-agent: $other\nAllow: /\n", "ExampleBot")
+        assert !p.allows("/docs")
+    }
+    for ours in ["ExampleBot", "examplebot", "ExampleBot/1.0", "ExampleBot /1.0", "ExampleBot\t(+x)", "ExampleBot*"] {
+        let p = rules_for("User-agent: *\nDisallow: /\n\nUser-agent: $ours\nAllow: /\n", "ExampleBot")
+        assert p.allows("/docs")
+    }
+}
+
+test "429 closes the site like a server error" {
+    let p = robots_policy(.Some(429), std.bytes.of_str("").view_of(), "blood-scraper")
+    assert p.closed
+    assert !p.allows("/docs")
+}
+
+/// The matcher written the slow and obvious way: at each place, try each way to go on.
+priv fn slow_match(rule: [u8], path: [u8], i: u64, p: u64, query: u64) -> bool {
+    if i == rule.len() { return true }
+    let b = rule[i]
+    if b == '$' && i + 1 == rule.len() { return p == path.len() }
+    if b == '*' {
+        for next in p..(path.len() + 1) {
+            if slow_match(rule, path, i + 1, next, query) { return true }
+        }
+        return false
+    }
+    let width: u64 = 1
+    if p > query && b == '%' && i + 2 < rule.len() && rule[i + 1] == '2' && rule[i + 2] == 'F' {
+        b = '/'
+        width = 3
+    }
+    p < path.len() && path[p] == b && slow_match(rule, path, i + width, p + 1, query)
+}
+
+test "rules with encoded slashes agree with a matcher that tries every way" (seed: u64, mut t: std.Tape) {
+    let rule_words = ["a", "b", "/", "%2F", "?", "*", "="]
+    let path_words = ["a", "b", "/", "%2F", "?", "="]
+    for _ in 0..3_000 {
+        let rule = std.bytes.Bytes.new()
+        rule.push_byte('/')
+        for _ in 0..t.pick(7) { rule.push_str(rule_words[t.pick(rule_words.len())]) }
+        if t.pick(3) == 0 { rule.push_byte('$') }
+        let path = std.bytes.Bytes.new()
+        path.push_byte('/')
+        for _ in 0..t.pick(10) { path.push_str(path_words[t.pick(path_words.len())]) }
+        // The policy holds both strings in comparison form, so build them the way it does.
+        let written = rule.into_str_lossy()
+        let url = path.into_str_lossy()
+        let p = rules_for("User-agent: *\nDisallow: $written\n")
+        let form = if url.split("?").len() > 1 {
+            let mark: u64 = url.split("?")[0].len()
+            let head = url[0..mark].clone()
+            let tail = url[mark..].clone().replace("%2F", "/")
+            "$head$tail"
+        } else {
+            url.clone()
+        }
+        let text = p.rules[0].path.clone()
+        let split: Result<u64, std.NotFound> = try form.find_from("?", 0)
+        let query: u64 = if split is .Ok(q) { q } else { form.len() }
+        let expected = slow_match(std.bytes.of_str(text).view_of(), std.bytes.of_str(form).view_of(), 0, 0, query)
+        std.test.assert_eq("rule $written url $url", expected, !p.allows(url))
     }
 }

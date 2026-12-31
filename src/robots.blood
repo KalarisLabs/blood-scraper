@@ -26,12 +26,13 @@ pub struct RobotsPolicy {
 }
 
 /// Turn a robots.txt fetch into a policy. `status` is `.None` when the server was not reached.
-/// A 4xx answer allows everything. A server error, or any answer that is not 2xx or 4xx, allows nothing.
+/// A 4xx answer allows everything, except 429 (Too Many Requests). That, a server error, or any
+/// answer that is not 2xx or 4xx allows nothing.
 pub fn robots_policy(status: Option<u16>, body: [u8], token: str) -> RobotsPolicy {
     match status {
         .Some(s) => if s >= 200 && s < 300 {
             parse_robots(body, token)
-        } else if s >= 400 && s < 500 {
+        } else if s >= 400 && s < 500 && s != 429 {
             RobotsPolicy {}
         } else {
             RobotsPolicy { closed: true }
@@ -159,11 +160,13 @@ priv fn names_all(value: [u8]) -> bool {
     value.len() > 0 && value[0] == '*' && (value.len() == 1 || is_blank(value[1]))
 }
 
-/// The leading product token of `value` equals `token`, ignoring case. `/1.0` and the like are ignored.
+/// The leading product token of `value` equals `token`, ignoring case. The token must end at the end
+/// of the value, a blank, `/` or `*`, so `ExampleBot/1.0` names `ExampleBot` and `ExampleBot2` does not.
 priv fn names_token(value: [u8], token: str) -> bool {
     let n: u64 = 0
     while n < value.len() && is_token_byte(value[n]) { n += 1 }
-    n > 0 && std.text.from_utf8_lossy(value[0..n]).eq_ignore_ascii_case(token)
+    let ends = n == value.len() || is_blank(value[n]) || value[n] == '/' || value[n] == '*'
+    n > 0 && ends && std.text.from_utf8_lossy(value[0..n]).eq_ignore_ascii_case(token)
 }
 
 priv fn is_token_byte(b: u8) -> bool {
@@ -252,24 +255,72 @@ priv fn comparison_form(s: [u8], pattern: bool) -> str {
     out.into_str_lossy()
 }
 
-/// Both strings are in comparison form. The pattern matches from the start of the path.
+/// A rule's text as it reads past the `?` of a URL, where `/` and `:` are written plain.
+priv fn in_query_form(part: str) -> str { part.replace("%2F", "/").replace("%3A", ":") }
+
+/// Where the leftmost match of `part` that starts at or after `from` ends. `query` is the position
+/// of the `?` in `path`, or the length of `path`. Past it, `%2F` and `%3A` in a rule mean `/` and `:`.
+priv fn find_part(part: str, path: str, from: u64, query: u64) -> Option<u64> {
+    let size: u64 = part.len()
+    // Entirely before the `?`.
+    let early: Result<u64, std.NotFound> = try path.find_from(part, from)
+    if early is .Ok(at) && at + size <= query { return .Some(at + size) }
+    if query == path.len() { return .None }
+    // Across it.
+    let mark: Result<u64, std.NotFound> = try part.find_from("?", 0)
+    if mark is .Ok(k) && query >= from + k {
+        let tail = in_query_form(part[(k + 1)..].clone())
+        if path[(query - k)..query] == part[0..k] && path[(query + 1)..].starts_with(tail) {
+            return .Some(query + 1 + tail.len())
+        }
+    }
+    // Entirely after it.
+    let loose = in_query_form(part)
+    let late: Result<u64, std.NotFound> = try path.find_from(loose, std.num.max(from, query + 1))
+    if late is .Ok(at) { return .Some(at + loose.len()) }
+    .None
+}
+
+/// Whether a match of `part` that starts at or after `from` ends where `path` ends.
+priv fn ends_with_part(part: str, path: str, from: u64, query: u64) -> bool {
+    let end: u64 = path.len()
+    let size: u64 = part.len()
+    if size == 0 { return true }
+    if query == end { return end >= from + size && path.ends_with(part) }
+    let mark: Result<u64, std.NotFound> = try part.find_from("?", 0)
+    if mark is .Ok(k) && query >= from + k {
+        let tail = in_query_form(part[(k + 1)..].clone())
+        if path[(query - k)..query] == part[0..k] && path[(query + 1)..] == tail { return true }
+    }
+    let loose = in_query_form(part)
+    end >= std.num.max(from, query + 1) + loose.len() && path.ends_with(loose)
+}
+
+/// `pattern` and `path` are in comparison form. The pattern matches from the start of the path.
 /// Taking the leftmost match of each part between `*`s is enough, so this never backtracks.
 priv fn pattern_matches(pattern: str, path: str) -> bool {
     let anchored = pattern.ends_with("$")
     let body = if anchored { pattern[0..(pattern.len() - 1)].clone() } else { pattern.clone() }
     let parts = body.split("*")
     let count: u64 = parts.len()
-    if !path.starts_with(parts[0]) { return false }
-    let at: u64 = parts[0].len()
+    let mark: Result<u64, std.NotFound> = try path.find_from("?", 0)
+    let query: u64 = if mark is .Ok(q) { q } else { path.len() }
+    // The first part starts at 0, which is before any `?`.
+    let at: u64 = 0
+    if path.starts_with(parts[0]) && parts[0].len() <= query {
+        at = parts[0].len()
+    } else {
+        let split: Result<u64, std.NotFound> = try parts[0].find_from("?", 0)
+        let .Ok(k) = split else { return false }
+        if query == path.len() || k != query || path[0..k] != parts[0][0..k] { return false }
+        let tail = in_query_form(parts[0][(k + 1)..].clone())
+        if !path[(query + 1)..].starts_with(tail) { return false }
+        at = query + 1 + tail.len()
+    }
     for i in 1..count {
-        let size: u64 = parts[i].len()
-        if anchored && i + 1 == count { return path.len() >= at + size && path.ends_with(parts[i]) }
-        if size == 0 { continue }
-        let found: Result<u64, std.NotFound> = try path.find_from(parts[i], at)
-        match found {
-            .Ok(where_) => { at = where_ + size },
-            .Err(_) => return false,
-        }
+        if anchored && i + 1 == count { return ends_with_part(parts[i], path, at, query) }
+        if parts[i].len() == 0 { continue }
+        if find_part(parts[i], path, at, query) is .Some(next) { at = next } else { return false }
     }
     !anchored || at == path.len()
 }

@@ -255,17 +255,20 @@ test "damage in the middle is reported and the file is left alone" {
     }
 }
 
-test "a damaged or torn last line is dropped" {
+test "a torn last line is dropped, and a damaged whole one is reported" {
     let good = two_lines()
     let size: u64 = good.len()
-    for tail in ["garbage\n", "\n", "{\"n\":2,\"crc\":\"00000000\",\"ev\":\"Recover\"}\n", "{\"n\":2,", "\u{0}\u{0}\u{0}"] {
+    for tail in ["garbage", "{\"n\":2,\"crc\":\"00000000\",\"ev\":\"Recover\"}", "{\"n\":2,", "\u{0}\u{0}\u{0}"] {
         let replay = replay_crawl(std.bytes.of_str("$good$tail").view_of())?
         assert replay.lines == 2
         assert replay.valid_bytes == size
     }
+    // With its newline a line was written whole, so the same damage is not a torn write.
+    for tail in ["garbage\n", "\n", "{\"n\":2,\"crc\":\"00000000\",\"ev\":\"Recover\"}\n", "\u{0}\u{0}\u{0}\n"] {
+        assert corrupt_line_of("$good$tail") == 3
+    }
     // A line with a good checksum but the wrong number is not accepted either.
-    let skipped = replay_crawl(std.bytes.of_str("$good${crawl_journal_line(3, .Recover)}").view_of())?
-    assert skipped.lines == 2
+    assert corrupt_line_of("$good${crawl_journal_line(3, .Recover)}") == 3
 }
 
 test "a file that is not a journal is never overwritten" {

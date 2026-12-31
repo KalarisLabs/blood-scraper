@@ -2,18 +2,19 @@
 ///
 /// `{"n":7,"crc":"9a3f01c2","ev":{"Take":{"url":"https://a.test/"}}}`
 ///
-/// `n` counts lines from 0 and `crc` is the CRC-32C of `n:ev`. A damaged last line is what a crash
-/// leaves, so it is cut off. Damage anywhere else is reported and the file is left as it is.
+/// `n` counts lines from 0 and `crc` is the CRC-32C of `n:ev`. A last line with no newline is what a
+/// crash in the middle of a write leaves, so it is cut off. Any other damage is reported, in the last
+/// line too, and the file is left as it is.
 namespace blood_scraper
 
-pub const CRAWL_JOURNAL_VERSION: u64 = 1
+pub const CRAWL_JOURNAL_VERSION: u64 = 2
 priv const LINE_HEAD: str = "{\"n\":"
 
 @derive(Eq, Show)
 pub enum CrawlError {
     /// Another process is writing this journal.
     Locked
-    /// The file is damaged before its last line, or is not a journal. `line` counts from 1.
+    /// A whole line is damaged, or the file is not a journal. `line` counts from 1.
     Corrupt { line: u64 }
     /// The journal belongs to another crawl or to another version of the format.
     Mismatch { reason: str }
@@ -71,8 +72,6 @@ pub struct CrawlReplay {
     pub lines: u64
     /// Bytes that are whole lines. Anything after them was cut off by a crash.
     pub valid_bytes: u64
-    /// A page was started at some time, so a request may have been made.
-    pub requested: bool = false
 }
 
 priv fn frontier_of(start: CrawlEvent) -> Frontier fails { CrawlError } {
@@ -92,23 +91,18 @@ pub fn replay_crawl(data: [u8]) -> CrawlReplay fails { CrawlError } {
     let start: Option<CrawlEvent> = .None
     let lines: u64 = 0
     let valid: u64 = 0
-    let requested = false
     let at: u64 = 0
     while at < data.len() {
         let stop = at
         while stop < data.len() && data[stop] != '\n' { stop += 1 }
         if stop == data.len() { break }
         let read = read_line(data[at..stop], lines)
-        let .Some(event) = read else {
-            if stop + 1 == data.len() { break }
-            fail .Corrupt { line: lines + 1 }
-        }
+        let .Some(event) = read else { fail .Corrupt { line: lines + 1 } }
         if lines == 0 {
             let first = frontier_of(event)?
             queue = .Some(move first)
             start = .Some(event.clone())
         } else {
-            if event is .Take { .. } { requested = true }
             let taken = std.mem.replace(mut queue, .None)
             if taken is .Some(_) {
                 let .Some(frontier) = move taken else { fail .Corrupt { line: lines + 1 } }
@@ -127,7 +121,7 @@ pub fn replay_crawl(data: [u8]) -> CrawlReplay fails { CrawlError } {
             if data[i] != head.byte(i) { fail .Corrupt { line: 1 } }
         }
     }
-    CrawlReplay { frontier: move queue, start: move start, lines: lines, valid_bytes: valid, requested: requested }
+    CrawlReplay { frontier: move queue, start: move start, lines: lines, valid_bytes: valid }
 }
 
 /// A crawl that this process owns. Close it to give the journal back. A process that dies gives it back too.
@@ -216,12 +210,12 @@ priv fn same_crawl(start: CrawlEvent, setup: CrawlSetup) fails { CrawlError } {
 }
 
 /// What has to be on disk before a new journal or a new owner does anything.
-priv fn begin(mut c: Crawl, resumed: bool, requested: bool, setup: CrawlSetup, now_ms: u64) needs { std.sys.Fs } fails { CrawlError } {
+priv fn begin(mut c: Crawl, resumed: bool, setup: CrawlSetup, now_ms: u64) needs { std.sys.Fs } fails { CrawlError } {
     let out = std.bytes.Bytes.new()
     if resumed {
         let _ = record(mut c, mut out, .Limits { limits: setup.limits })
         let _ = record(mut c, mut out, .Recover)
-        if requested { c.queue.hold(now_ms) }
+        c.queue.hold(now_ms)
     } else {
         note(mut c, mut out, start_of(setup))
     }
@@ -229,12 +223,12 @@ priv fn begin(mut c: Crawl, resumed: bool, requested: bool, setup: CrawlSetup, n
 }
 
 /// Read the journal, check that it is ours and make the crawl. The caller holds the lock.
-priv fn load(path: str, setup: CrawlSetup) -> (Frontier, std.os.Fd, u64, u64, bool, bool) needs { std.sys.Fs } fails { CrawlError } {
+priv fn load(path: str, setup: CrawlSetup) -> (Frontier, std.os.Fd, u64, u64, bool) needs { std.sys.Fs } fails { CrawlError } {
     let data = read_file(path)?
     let replay = replay_crawl(data.view_of())?
     let resumed = replay.start.is_some()
     if replay.start is .Some(start) { same_crawl(start, setup)? }
-    let CrawlReplay { frontier, lines, valid_bytes, requested, .. } = move replay
+    let CrawlReplay { frontier, lines, valid_bytes, .. } = move replay
     let queue = if frontier.is_some() {
         let .Some(found) = move frontier else { fail .Corrupt { line: 1 } }
         found
@@ -242,7 +236,7 @@ priv fn load(path: str, setup: CrawlSetup) -> (Frontier, std.os.Fd, u64, u64, bo
         frontier_of(start_of(setup))?
     }
     let file = open_file(path, data.len(), valid_bytes)?
-    (move queue, move file, lines, valid_bytes, resumed, requested)
+    (move queue, move file, lines, valid_bytes, resumed)
 }
 
 /// Start the crawl in the journal at `path`, or continue it. The directory must exist.
@@ -250,16 +244,16 @@ pub fn Crawl.open(path: str, setup: CrawlSetup, now_ms: u64) -> Crawl needs { st
     if crawl_scope(setup.seed, setup.path_prefix, setup.any_host).is_none() { fail .BadSeed }
     let got = std.sys.Fs.try_lock_path(path) catch { _ => fail io_error("cannot lock the journal") }
     let .Some(lock) = move got else { fail .Locked }
-    let loaded: Result<(Frontier, std.os.Fd, u64, u64, bool, bool), CrawlError> = try load(path, setup)
+    let loaded: Result<(Frontier, std.os.Fd, u64, u64, bool), CrawlError> = try load(path, setup)
     match move loaded {
         .Err(e) => {
             std.sys.Fs.Lock.release(move lock)
             fail e
         },
         .Ok(parts) => {
-            let (queue, file, lines, bytes, resumed, requested) = move parts
+            let (queue, file, lines, bytes, resumed) = move parts
             let crawl = Crawl { queue: move queue, lock: move lock, file: move file, lines: lines, bytes: bytes }
-            let ready: Result<(), CrawlError> = try begin(mut crawl, resumed, requested, setup, now_ms)
+            let ready: Result<(), CrawlError> = try begin(mut crawl, resumed, setup, now_ms)
             if ready is .Err(e) {
                 let why = e.clone()
                 crawl.close()
@@ -285,10 +279,12 @@ pub fn Crawl.add(mut c: Crawl, url: str, depth: u64, score: u64) -> bool needs {
     c.add_all([FoundLink { url: url.clone(), score: score }], depth)? == 1
 }
 
-priv fn record_links(mut c: Crawl, mut out: std.bytes.Bytes, links: [FoundLink], depth: u64) -> u64 {
+/// `skip` is a URL to leave out, or empty.
+priv fn record_links(mut c: Crawl, mut out: std.bytes.Bytes, links: [FoundLink], depth: u64, skip: str) -> u64 {
     let changed: u64 = 0
     for link in links {
         if normalize_url(link.url) is .Some(url) {
+            if url == skip { continue }
             if record(mut c, mut out, .Add { url: url.clone(), depth: depth, score: link.score }) { changed += 1 }
         }
     }
@@ -299,7 +295,7 @@ priv fn record_links(mut c: Crawl, mut out: std.bytes.Bytes, links: [FoundLink],
 pub fn Crawl.add_all(mut c: Crawl, links: [FoundLink], depth: u64) -> u64 needs { std.sys.Fs } fails { CrawlError } {
     usable(c)?
     let out = std.bytes.Bytes.new()
-    let changed = record_links(mut c, mut out, links, depth)
+    let changed = record_links(mut c, mut out, links, depth, "")
     commit(mut c, out, false)?
     changed
 }
@@ -321,7 +317,8 @@ pub fn Crawl.next(mut c: Crawl, now_ms: u64) -> CrawlNext needs { std.sys.Fs } f
 pub struct CrawlVisit {
     /// The URL that [[Crawl.next]] gave.
     pub url: str
-    /// Where redirects ended, when somewhere else. It is then not fetched under that name.
+    /// Where redirects ended, when somewhere else. It is then not fetched under that name, unless a
+    /// fetch of it is already in progress, which goes on.
     pub landed: str = ""
     /// New text that matches the goal. 0 means none.
     pub matches: u64 = 0
@@ -335,13 +332,11 @@ pub fn Crawl.done(mut c: Crawl, visit: CrawlVisit, now_ms: u64) -> bool needs { 
     let .Some(page) = c.queue.page(url) else { return false }
     if page.state != .Active { return false }
     let out = std.bytes.Bytes.new()
-    if normalize_url(visit.landed) is .Some(landed) {
-        if landed != url { let _ = record(mut c, mut out, .Skip { url: landed.clone() }) }
-    }
-    let _ = record_links(mut c, mut out, visit.links, page.depth + 1)
+    let landed = normalize_url(visit.landed) ?? ""
+    let _ = record_links(mut c, mut out, visit.links, page.depth + 1, landed)
     // Last, so that a crash never leaves a finished page with some of its links unrecorded.
-    let _ = c.queue.done(url, visit.matches, now_ms)
-    note(mut c, mut out, .Done { url: url.clone(), matches: visit.matches })
+    let _ = finish_page(mut c.queue, url, visit.matches, landed, now_ms)
+    note(mut c, mut out, .Done { url: url.clone(), matches: visit.matches, landed: move landed })
     commit(mut c, out, true)?
     true
 }

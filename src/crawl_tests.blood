@@ -215,11 +215,10 @@ test "another host is not held up, and each host keeps its own delay" {
     assert taken(mut f, 200) == "https://a.test/3"
     assert f.add("https://a.test/4", 0, 9)
     assert taken(mut f, 200) == "wait 300"
-    // The limits apply to what was asked earlier, so a resume with other limits takes effect.
+    // New limits apply to what was asked earlier, and to the request already made.
     assert f.apply(.Limits { limits: CrawlLimits { delay_ms: 700, patience: 0 } })
-    assert taken(mut f, 300) == "https://a.test/4"
-    assert f.add("https://a.test/5", 0, 9)
-    assert taken(mut f, 300) == "wait 1000"
+    assert taken(mut f, 300) == "wait 900"
+    assert taken(mut f, 900) == "https://a.test/4"
 }
 
 test "a skipped page does not pace its host" {
