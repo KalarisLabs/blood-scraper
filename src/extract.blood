@@ -1,4 +1,4 @@
-/// One iterative walk feeds both the citable document and the legacy reader.
+/// Render the citable document. The legacy reader also checks it against a fresh parse.
 namespace blood_scraper
 
 pub struct Page {
@@ -70,7 +70,7 @@ priv fn record_text(tree: dom.Tree, plan: Selection, id: u64, mut w: Writer) fai
     let s = tree.nodes()[id].text
     let r = plan.regions[id]
     if s.is_empty() { return }
-    if r.hidden || r.inert {
+    if r.hidden || (r.inert && tree.nodes()[id].tag != "title") {
         w.doc.dropped.push(Dropped { origin: .Text { node: id, start: 0, end: s.len() }, reason: if r.hidden { .Hidden } else { .NotContent } })
         return
     }
@@ -83,12 +83,11 @@ priv fn record_text(tree: dom.Tree, plan: Selection, id: u64, mut w: Writer) fai
         let origin = Origin.Text { node: id, start: pos, end }
         w.claims += 1
         if hidden {
-            w.hidden += 1
             w.doc.dropped.push(Dropped { origin, reason: .Hidden })
         } else {
             let part = s[pos..end]
             let has_text = !part.trim().is_empty()
-            if w.links[r.anchor] is .Some(k) {
+            if !r.inert && w.links[r.anchor] is .Some(k) {
                 w.doc.links[k].text.push(part)
                 if keep && has_text && w.doc.links[k].block.is_none() { w.doc.links[k].block = .Some(w.doc.blocks.len()) }
             }
@@ -96,7 +95,7 @@ priv fn record_text(tree: dom.Tree, plan: Selection, id: u64, mut w: Writer) fai
                 write_run(part, mut w.draft)
                 if has_text || w.draft.kind is .Code { .. } { w.draft.origins.push(origin) }
             } else if has_text {
-                w.doc.dropped.push(Dropped { origin, reason: .Boilerplate })
+                w.doc.dropped.push(Dropped { origin, reason: if r.inert { .NotContent } else { .Boilerplate } })
             }
         }
         pos = end
@@ -115,8 +114,7 @@ priv fn append_data(tree: dom.Tree, ids: [u64], mut w: Writer) {
         let label = data_kind(tree, id)
         let raw = tree.nodes()[id].text
         let controls = run_end(raw, 0, false) != raw.len()
-        if controls || (label == "__NEXT_DATA__" && w.visible.len() >= SHORT_TEXT) || !valid_data(raw) {
-            if controls { w.hidden += 1 }
+        if controls || (label == "__NEXT_DATA__" && w.visible >= SHORT_TEXT) || !valid_data(raw) {
             w.doc.dropped.push(Dropped { origin: .Text { node: id, start: 0, end: raw.len() }, reason: if controls { .Hidden } else { .NotContent } })
             continue
         }
@@ -125,16 +123,17 @@ priv fn append_data(tree: dom.Tree, ids: [u64], mut w: Writer) {
     }
 }
 
-priv fn build_document(body: [u8], base: str, mut signals: Signals, mut hidden: u64) -> Document fails { dom.ParseError } {
+/// Parse a saved capture into reading-order blocks, followed by embedded data.
+/// Link indices refer to the visible blocks. Even omitted navigation is indexed.
+pub fn extract_document(body: [u8], base: str) -> Document fails { dom.ParseError } {
     let bad = false
     let tree = parse_capture(body, mut bad)?
     let plan = analyse(tree)
     let nodes = tree.nodes()
     let root = document_base(tree, base)
     let w = Writer {
-        doc: Document { title: plan.signals.title.clone(), blocks: [], links: [], dropped: [] },
+        doc: Document { title: plan.title.clone(), blocks: [], links: [], dropped: [] },
         links: Vec.filled(nodes.len(), Option.None),
-        hidden: plan.hidden,
     }
     let data: Vec<u64> = []
     let stack: Vec<u64> = []
@@ -169,27 +168,67 @@ priv fn build_document(body: [u8], base: str, mut signals: Signals, mut hidden: 
     finish_block(mut w)
     if w.written > MAX_GENERATED { fail dom.ParseError.OutputLimit { limit: MAX_GENERATED } }
     append_data(tree, data, mut w)
-    hidden = w.hidden
-    let Writer { doc, visible, .. } = move w
-    let Selection { signals: evidence, .. } = move plan
-    signals = move evidence
-    signals.bad_encoding = bad
-    signals.text = visible.into_str_lossy()
+    let Writer { doc, .. } = move w
     doc
 }
 
-/// Parse a saved capture into reading-order blocks, followed by embedded data.
-/// Link indices refer to the visible blocks. Even omitted navigation is indexed.
-pub fn extract_document(body: [u8], base: str) -> Document fails { dom.ParseError } {
-    let signals = Signals {}
-    let hidden: u64 = 0
-    build_document(body, base, mut signals, mut hidden)?
-}
-
-/// Legacy reader view of the same extraction. The judge only sees visible text.
+/// The shared Document deliberately omits judge evidence. Reparse the capture
+/// here to audit node numbers and recover only source text for the judge.
+/// Generated URLs, Markdown punctuation and embedded JSON cannot inflate it.
 pub fn extract(body: [u8], base: str) -> Page fails { dom.ParseError } {
-    let signals = Signals {}
+    let doc = extract_document(body, base)?
+    let bad = false
+    let tree = parse_capture(body, mut bad)?
+    let errors = accounting_gaps(tree, doc)
+    if !errors.is_empty() { fail dom.ParseError.Accounting { violations: errors.len() } }
+    let nodes = tree.nodes()
+    let signals = Signals { title: doc.title.clone(), bad_encoding: bad }
+    let visible = std.bytes.Bytes.new()
+    let occupied = Vec.filled(nodes.len(), false)
+    for b in doc.blocks {
+        for o in b.origins {
+            if o is .Text { node, start, end } {
+                push_collapsed(mut visible, nodes[node].text[start..end])
+                occupied[node] = true
+            }
+        }
+        push_collapsed(mut visible, " ")
+    }
+    signals.text = visible.into_str_lossy().trim()
     let hidden: u64 = 0
-    let doc = build_document(body, base, mut signals, mut hidden)?
+    let obscured = Vec.filled(nodes.len(), false)
+    let inert = Vec.filled(nodes.len(), false)
+    for id in 0..nodes.len() {
+        let tag = nodes[id].tag
+        if nodes[id].kind is .Element && !obscured[id] && hidden_element(tree, id) {
+            hidden += 1
+            obscured[id] = true
+        }
+        if tag == "script" {
+            signals.scripts += 1
+            signals.inline_script_bytes += nodes[id].text.len()
+        }
+        if !obscured[id] && !inert[id] {
+            if tag == "input" && tree.attr(id, "type") == .Some("password") { signals.password = true }
+            if tag == "noscript" && std.text.ascii_lower_str(tree.text_content(id)).contains("javascript") { signals.noscript_warning = true }
+        }
+        for kid in tree.children(id) {
+            obscured[kid] = obscured[id]
+            inert[kid] = inert[id] || noncontent(tag)
+        }
+    }
+    for drop in doc.dropped {
+        if drop.reason == .Hidden && drop.origin is .Text { node, .. } && !obscured[node] { hidden += 1 }
+    }
+    let i = nodes.len()
+    while i > 0 {
+        i -= 1
+        for child in tree.children(i) {
+            if occupied[child] { occupied[i] = true }
+        }
+        if nodes[i].tag == "div" && !obscured[i] && !inert[i] && !occupied[i] && app_root(tree, i) {
+            signals.empty_app_root = true
+        }
+    }
     Page { signals, markdown: doc.markdown(), hidden }
 }

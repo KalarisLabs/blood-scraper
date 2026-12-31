@@ -1,4 +1,4 @@
-/// Audit the result against a fresh parse, independently of selection and rendering.
+/// Audit the result against the parsed tree, independently of selection and rendering.
 namespace blood_scraper
 
 priv fn parse_capture(body: [u8], mut bad_encoding: bool) -> dom.Tree fails { dom.ParseError } {
@@ -65,9 +65,7 @@ priv fn missing(text: str, node: u64, start: u64, end: u64, mut errors: Vec<str>
 
 /// Report invalid origins, overlaps and uncovered non-whitespace runs. Includes
 /// raw text and RCDATA that this parser stores directly on element nodes.
-pub fn accounting_gaps(body: [u8], doc: Document) -> Vec<str> fails { dom.ParseError } {
-    let bad_encoding = false
-    let tree = parse_capture(body, mut bad_encoding)?
+pub fn accounting_gaps(tree: dom.Tree, doc: Document) -> Vec<str> {
     let nodes = tree.nodes()
     let spans: Vec<Span> = []
     let errors: Vec<str> = []

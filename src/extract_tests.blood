@@ -8,7 +8,7 @@ priv fn fixture(source: str) -> Document {
         assert false
         return Document { title: "", blocks: [], links: [], dropped: [] }
     } }
-    let errors = accounting_gaps(body, doc) ?? ["parse failed"]
+    let errors = audit_capture(body, doc)
     if !errors.is_empty() { dbg(errors.clone()) }
     assert errors.is_empty()
     doc

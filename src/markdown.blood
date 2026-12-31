@@ -83,8 +83,7 @@ priv struct Writer {
     draft: Draft = Draft {}
     resume: Option<Draft> = .None
     headings: Vec<str> = Vec.filled(7, "")
-    visible: std.bytes.Bytes = std.bytes.Bytes.new()
-    hidden: u64 = 0
+    visible: u64 = 0
     written: u64 = 0
     claims: u64 = 0
     links: Vec<Option<u64>> = []
@@ -109,8 +108,7 @@ priv fn finish_block(mut w: Writer) {
     }
     let plain = (d.plain.to_str() ?? "").trim()
     if d.kind is .Heading { level } { w.headings[level.to_u64()] = plain.clone() }
-    if !w.visible.is_empty() { w.visible.push_byte('\n') }
-    w.visible.push_str(plain)
+    w.visible += plain.len()
     let path = std.text.join(trail, " > ")
     w.written += path.len() + markdown.len()
     let Draft { kind, origins, .. } = move d
