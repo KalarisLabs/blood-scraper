@@ -1,0 +1,146 @@
+/// A small Chrome DevTools Protocol client over one local WebSocket. It knows nothing about pages.
+namespace blood_scraper
+
+/// Room for a page of [[MAX_BODY_BYTES]] in which every character needs a six-byte JSON escape.
+priv const CDP_MAX_MESSAGE: u64 = 67_108_864
+
+pub enum CdpError {
+    /// The browser went away.
+    Closed
+    Timeout
+    /// The bytes on the socket were not what the protocol allows.
+    Protocol { detail: str }
+    /// The browser understood the command and refused it.
+    Remote { message: str }
+}
+
+/// One message from the browser. `raw` is the whole JSON text.
+pub enum CdpMessage {
+    Reply { id: u64, raw: str }
+    Event { method: str, session: str, raw: str }
+}
+
+pub struct Cdp {
+    priv conn: http.WsConn
+    priv last_id: u64
+    /// Messages that arrived while [[Cdp.call]] waited for its own reply, oldest first.
+    priv queued: Vec<CdpMessage>
+}
+
+priv fn ws_fault(e: http.WsConnError) -> CdpError {
+    match e {
+        .Transport(.Timeout) => .Timeout,
+        .Transport(_) => .Closed,
+        .Protocol(p) => .Protocol { detail: "$p" },
+    }
+}
+
+/// Sort one incoming text into a reply or an event.
+priv fn cdp_message(raw: str) -> CdpMessage fails { std.json.Bad } {
+    let c = std.json.Cursor.new(raw)
+    if c.opt_u64("id")? is .Some(id) { return .Reply { id: id, raw: raw.clone() } }
+    .Event { method: c.field("method")?.as_str()?, session: c.str_or("sessionId", "")?, raw: raw.clone() }
+}
+
+/// The JSON text of one command. `params` is JSON already.
+priv fn cdp_command(id: u64, method: str, params: str, session: str) -> str {
+    let s = if session.is_empty() { "" } else { ",\"sessionId\":${std.json.encode(session)}" }
+    "{\"id\":$id,\"method\":\"$method\",\"params\":$params$s}"
+}
+
+/// The browser's error text, when `raw` is a refused command.
+priv fn cdp_error(raw: str) -> Option<str> fails { std.json.Bad } {
+    let .Some(e) = std.json.Cursor.new(raw).get_field("error")? else { return .None }
+    .Some(e.str_or("message", "unknown error")?)
+}
+
+/// Connect to a browser on this machine. The address is fixed to loopback on purpose.
+pub fn Cdp.connect(port: u64, path: str, deadline: u64) -> Cdp
+    needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls }
+    fails { CdpError }
+{
+    let left = deadline.saturating_sub(std.sys.Clock.now()) / 1_000_000
+    let conn = http.WsConn.connect("ws://127.0.0.1:$port$path", [], .None, http.WsDialConfig {
+        allow_insecure: true, allow_private_ips: true, connect_timeout_ms: std.num.max(left, 1),
+        client: http.WsClientConfig { max_frame_bytes: CDP_MAX_MESSAGE, max_message_bytes: CDP_MAX_MESSAGE },
+    }) catch { e => fail ws_fault(e) }
+    Cdp { conn: move conn, last_id: 0, queued: [] }
+}
+
+/// Send one command without waiting. The reply comes back from [[Cdp.next]] with the returned id.
+pub fn Cdp.send(mut c: Cdp, method: str, params: str, session: str, deadline: u64) -> u64
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { CdpError }
+{
+    c.last_id += 1
+    c.conn.send_text(cdp_command(c.last_id, method, params, session), deadline) catch { e => fail ws_fault(e) }
+    c.last_id
+}
+
+/// Read one message from the socket. `.None` means that `deadline` passed.
+priv fn read_message(mut conn: http.WsConn, deadline: u64) -> Option<CdpMessage>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { CdpError }
+{
+    while true {
+        let got: Result<Option<http.WsEvent>, http.WsConnError> = try conn.next_event(deadline)
+        let ev = match move got {
+            .Ok(e) => e,
+            .Err(e) => {
+                let fault = ws_fault(e)
+                if fault is .Timeout { return .None }
+                fail fault
+            },
+        }
+        match ev {
+            .Some(.Message(.Text(t))) => {
+                let m = cdp_message(t) catch { b => fail .Protocol { detail: b.format() } }
+                return .Some(m)
+            },
+            .Some(.Closed(_)) | .None => fail .Closed,
+            .Some(_) => {},
+        }
+    }
+    .None
+}
+
+/// A message that [[Cdp.call]] set aside, without touching the socket.
+pub fn Cdp.take_queued(mut c: Cdp) -> Option<CdpMessage> {
+    (try c.queued.remove(0)).ok()
+}
+
+/// The next message, or `.None` once `deadline` passes.
+pub fn Cdp.next(mut c: Cdp, deadline: u64) -> Option<CdpMessage>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { CdpError }
+{
+    if c.take_queued() is .Some(m) { return .Some(m) }
+    read_message(mut c.conn, deadline)?
+}
+
+/// Send one command and wait for its reply. Other messages stay queued for [[Cdp.next]].
+pub fn Cdp.call(mut c: Cdp, method: str, params: str, session: str, deadline: u64) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { CdpError }
+{
+    let want = c.send(method, params, session, deadline)?
+    // The clock is checked here too: a page that floods the socket would otherwise hold us past the deadline.
+    while std.sys.Clock.now() < deadline {
+        let .Some(m) = read_message(mut c.conn, deadline)? else { fail .Timeout }
+        if m is .Reply { id, raw } {
+            if id == want {
+                let refused = cdp_error(raw) catch { b => fail .Protocol { detail: b.format() } }
+                if refused is .Some(why) { fail .Remote { message: "$method: $why" } }
+                return raw.clone()
+            }
+        }
+        c.queued.push(m)
+    }
+    fail .Timeout
+}
+
+/// Drop the connection. The caller stops the browser itself.
+pub fn Cdp.close(move c: Cdp) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
+    let Cdp { conn, last_id: _, queued: _ } = move c
+    conn.abort()
+}

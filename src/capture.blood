@@ -11,11 +11,16 @@ pub const BROWSER_TIMEOUT_NS: u64 = 30_000_000_000
 /// Bytes from one step, with where they came from.
 pub struct Capture {
     pub step: Step
+    /// Where the document is now. Scripts can change it. Relative links resolve against it.
     pub url: str
+    /// The URL of the response that produced the document, when the step knows it.
+    pub landed: str = ""
     pub status: u16
     pub content_type: str
     /// The server marked the response as a bot challenge.
     pub challenged: bool = false
+    /// False when the page was still loading or changing at the time limit.
+    pub complete: bool = true
     pub body: Vec<u8>
 }
 

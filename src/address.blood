@@ -1,0 +1,136 @@
+/// Which network addresses a web page may reach. No I/O: names must be resolved by the caller.
+namespace blood_scraper
+
+/// An IPv4 range as its first address and prefix length.
+@derive(Copy)
+priv struct V4Range { base: u32, bits: u32 }
+
+/// Every IPv4 range that is not ordinary public internet, from the IANA special-purpose registry.
+priv const CLOSED_V4: [V4Range; 16] = [
+    V4Range { base: 0x0000_0000, bits: 8 },  // unspecified, "this network"
+    V4Range { base: 0x0A00_0000, bits: 8 },  // private 10/8
+    V4Range { base: 0x6440_0000, bits: 10 }, // carrier-grade NAT, and Alibaba metadata 100.100.100.200
+    V4Range { base: 0x7F00_0000, bits: 8 },  // loopback
+    V4Range { base: 0xA9FE_0000, bits: 16 }, // link-local, and cloud metadata 169.254.169.254
+    V4Range { base: 0xA83F_8110, bits: 32 }, // Azure host services 168.63.129.16, inside public space
+    V4Range { base: 0xAC10_0000, bits: 12 }, // private 172.16/12
+    V4Range { base: 0xC000_0000, bits: 24 }, // protocol assignments, and Oracle metadata 192.0.0.192
+    V4Range { base: 0xC000_0200, bits: 24 }, // documentation
+    V4Range { base: 0xC058_6300, bits: 24 }, // retired 6to4 relays
+    V4Range { base: 0xC0A8_0000, bits: 16 }, // private 192.168/16
+    V4Range { base: 0xC612_0000, bits: 15 }, // benchmarking
+    V4Range { base: 0xC633_6400, bits: 24 }, // documentation
+    V4Range { base: 0xCB00_7100, bits: 24 }, // documentation
+    V4Range { base: 0xE000_0000, bits: 4 },  // multicast
+    V4Range { base: 0xF000_0000, bits: 4 },  // reserved and broadcast
+]
+
+priv fn is_public_v4(addr: u32) -> bool {
+    for r in CLOSED_V4 {
+        let shift: u32 = 32 - r.bits
+        if addr >> shift == r.base >> shift { return false }
+    }
+    true
+}
+
+/// Only 2000::/3 is global unicast. Addresses that carry an IPv4 address are judged by that one.
+priv fn is_public_v6(hi: u64, lo: u64) -> bool {
+    let low = (lo & 0xFFFF_FFFF).to_u32()
+    if hi == 0 && lo >> 32 == 0xFFFF { return is_public_v4(low) }
+    if hi == 0x0064_FF9B_0000_0000 && lo >> 32 == 0 { return is_public_v4(low) }
+    if hi >> 48 == 0x2002 { return is_public_v4(((hi >> 16) & 0xFFFF_FFFF).to_u32()) }
+    if hi >> 61 != 1 { return false }
+    let protocol = hi >> 41 == 0x2001_0000 >> 9
+    let documentation = hi >> 32 == 0x2001_0DB8 || hi >> 44 == 0x3FFF0
+    !protocol && !documentation
+}
+
+/// One number of an IPv4 host as browsers read it: `0x` is hex and a leading `0` is octal.
+priv fn host_number(part: str) -> Option<u64> {
+    if part.is_empty() { return .None }
+    let hex = part.starts_with("0x") || part.starts_with("0X")
+    let base: u64 = if hex { 16 } else if part.len() > 1 && part.byte(0) == '0' { 8 } else { 10 }
+    let n: u64 = 0
+    let from: u64 = if hex { 2 } else { 0 }
+    for i in from..part.len() {
+        let c = part.byte(i)
+        let digit: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 } else { 99 }
+        if digit >= base { return .None }
+        n = n * base + digit
+        if n > 0xFFFF_FFFF { return .None }
+    }
+    .Some(n)
+}
+
+/// Read an IPv4 host the way browsers do, so `127.1`, `2130706433` and `0x7f.1` are all 127.0.0.1.
+priv fn browser_v4(host: str) -> Option<u32> {
+    let parts = host.split(".")
+    if parts.is_empty() || parts.len() > 4 { return .None }
+    let last = parts.len() - 1
+    let addr: u64 = 0
+    for i in 0..parts.len() {
+        let .Some(n) = host_number(parts[i]) else { return .None }
+        if i < last {
+            if n > 255 { return .None }
+            addr = addr | (n << (24 - 8 * i))
+        } else {
+            if n >= 1 << (32 - 8 * last) { return .None }
+            addr = addr | n
+        }
+    }
+    .Some(addr.to_u32())
+}
+
+/// Strip what may surround an address in a URL: brackets, and one trailing dot.
+priv fn bare_host(host: str) -> str {
+    if host.starts_with("[") && host.ends_with("]") && host.len() > 2 { return host[1..host.len() - 1].clone() }
+    if host.ends_with(".") && host.len() > 1 { return host[0..host.len() - 1].clone() }
+    host.clone()
+}
+
+/// Whether browsers read `host` as an address, not a name. True for malformed ones such as `1.2.3.4.5`.
+priv fn is_address_host(host: str) -> bool {
+    let h = bare_host(host)
+    if h.contains(":") { return true }
+    let parts = h.split(".")
+    if parts.is_empty() { return false }
+    let last = parts[parts.len() - 1]
+    if last.is_empty() { return false }
+    for i in 0..last.len() {
+        if last.byte(i) < '0' || last.byte(i) > '9' { return host_number(last) is .Some(_) || last == "0x" || last == "0X" }
+    }
+    true
+}
+
+/// Whether `text` spells an address on the public internet. Anything else, including a name, a zone
+/// ID or a malformed address, is `false`, so callers fail closed.
+pub fn is_public_address(text: str) -> bool {
+    let h = bare_host(text)
+    if h.contains(":") {
+        let ip = std.sys.Ipv6Addr.parse(h) catch { std.Malformed { .. } => return false }
+        return is_public_v6(ip.hi, ip.lo)
+    }
+    if browser_v4(h) is .Some(addr) { return is_public_v4(addr) }
+    false
+}
+
+/// The same IPv4 table as host patterns for Chromium's `--host-resolver-rules`, where `*` matches any text.
+/// Chromium rewrites odd spellings to dotted form first. A name such as `10.a.b.c` also matches; none is known.
+priv fn closed_host_patterns() -> Vec<str> {
+    let out: Vec<str> = []
+    for r in CLOSED_V4 {
+        let a = r.base >> 24
+        let b = (r.base >> 16) & 255
+        let c = (r.base >> 8) & 255
+        if r.bits <= 8 {
+            for i in 0u32..(1u32 << (8 - r.bits)) { out.push("${a + i}.*.*.*") }
+        } else if r.bits <= 16 {
+            for i in 0u32..(1u32 << (16 - r.bits)) { out.push("$a.${b + i}.*.*") }
+        } else if r.bits <= 24 {
+            for i in 0u32..(1u32 << (24 - r.bits)) { out.push("$a.$b.${c + i}.*") }
+        } else {
+            out.push("$a.$b.$c.${r.base & 255}")
+        }
+    }
+    out
+}
