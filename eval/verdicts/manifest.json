@@ -1,0 +1,502 @@
+[
+  {
+    "id": "good-short-1",
+    "file": "good-short-1.html",
+    "type": "good-short",
+    "split": "tuning",
+    "expected": "ok",
+    "encoding": "utf-8",
+    "status": 200,
+    "reference": {
+      "markdown": "# Footbridge notice\n\nThe reed bridge reopens at noon on Saturday. Bring a torch if you will be returning after sunset.",
+      "required": [
+        "The reed bridge reopens at noon on Saturday"
+      ],
+      "boilerplate": [
+        "Browse our membership catalog",
+        "Visit the community archive"
+      ]
+    }
+  },
+  {
+    "id": "good-short-2",
+    "file": "good-short-2.html",
+    "type": "good-short",
+    "split": "tuning",
+    "expected": "ok",
+    "encoding": "utf-8",
+    "status": 200,
+    "reference": {
+      "markdown": "# Seed library hours\n\nThe seed exchange opens on the second Tuesday of every month. Leave packets in the blue cabinet near the eastern gate.",
+      "required": [
+        "The seed exchange opens on the second Tuesday of every month"
+      ],
+      "boilerplate": [
+        "Browse our membership catalog",
+        "Visit the community archive"
+      ]
+    }
+  },
+  {
+    "id": "good-short-3",
+    "file": "good-short-3.html",
+    "type": "good-short",
+    "split": "held-out",
+    "expected": "ok",
+    "encoding": "utf-8",
+    "status": 200,
+    "reference": {
+      "markdown": "# Ferry timetable change\n\nThe tide ferry leaves from Pier Three until the west ramp is repaired. The final evening departure moves to seven fifteen.",
+      "required": [
+        "The tide ferry leaves from Pier Three until the west ramp is repaired"
+      ],
+      "boilerplate": [
+        "Browse our membership catalog",
+        "Visit the community archive"
+      ]
+    }
+  },
+  {
+    "id": "good-short-4",
+    "file": "good-short-4.html",
+    "type": "good-short",
+    "split": "held-out",
+    "expected": "ok",
+    "encoding": "utf-8",
+    "status": 200,
+    "reference": {
+      "markdown": "# Pottery pickup\n\nGlazed bowls will be ready after four on Friday. Collect your marked parcel from the workshop shelf by the window.",
+      "required": [
+        "Glazed bowls will be ready after four on Friday"
+      ],
+      "boilerplate": [
+        "Browse our membership catalog",
+        "Visit the community archive"
+      ]
+    }
+  },
+  {
+    "id": "good-long-1",
+    "file": "good-long-1.html",
+    "type": "good-long",
+    "split": "tuning",
+    "expected": "ok",
+    "encoding": "utf-8",
+    "status": 200,
+    "reference": {
+      "markdown": "# Dew collector calibration\n\nDew collectors are inspected before the first shift begins. The inspection record uses the same units throughout, and each reading includes the date, the weather, and the condition of the upper tray. The procedure below is for a single station. Replicate the procedure independently when the job covers several stations.\n\nClear the area around the upper tray before preparing the instrument. Place the reference marker far enough from the edge to remain steady when the surface is disturbed. Make a note of any scratches, stains, or loose fittings so a later observer can tell which changes occurred after the inspection.\n\nRun a dry check before launching the official measurement. Use the command shown below and compare the first result against the low reference value in the table. A discrepancy greater than two millilitres is a reason to repeat the setup. Ask a second observer to record the reading when the pointer is difficult to see.\n\nEnter the formal reading in the station log and record the highest and lowest values in millilitres. If readings vary during the observation period, keep the underlying entries and add a sentence describing what changed. Keep the handwritten sheet with the instrument case until the monthly records have been copied.\n\nBefore leaving the station, return the marker to its case and wipe the surface of the upper tray with a dry cloth. Label the case with the date of the next inspection. The printed procedure remains in the station folder and includes space for local amendments approved during the seasonal review.\n\n```sh\ntare --station 1 --repeat 3\n```\n\n<table><tr><th>Band</th><th>millilitres</th></tr><tr><td>Low</td><td>2</td></tr><tr><td>High</td><td>9</td></tr></table>",
+      "required": [
+        "Run a dry check before launching the official measurement",
+        "record the highest and lowest values in millilitres"
+      ],
+      "boilerplate": [
+        "Browse our membership catalog",
+        "Visit the community archive"
+      ]
+    }
+  },
+  {
+    "id": "good-long-2",
+    "file": "good-long-2.html",
+    "type": "good-long",
+    "split": "tuning",
+    "expected": "ok",
+    "encoding": "utf-8",
+    "status": 200,
+    "reference": {
+      "markdown": "# Map cabinet inventory\n\nMap cabinets are inspected before the first shift begins. The inspection record uses the same units throughout, and each reading includes the date, the weather, and the condition of the atlas drawer. The procedure below is for a single station. Replicate the procedure independently when the job covers several stations.\n\nClear the area around the atlas drawer before preparing the instrument. Place the reference marker far enough from the edge to remain steady when the surface is disturbed. Make a note of any scratches, stains, or loose fittings so a later observer can tell which changes occurred after the inspection.\n\nRun a dry check before launching the official measurement. Use the command shown below and compare the first result against the low reference value in the table. A discrepancy greater than two sheets is a reason to repeat the setup. Ask a second observer to record the reading when the pointer is difficult to see.\n\nEnter the formal reading in the station log and record the highest and lowest values in sheets. If readings vary during the observation period, keep the underlying entries and add a sentence describing what changed. Keep the handwritten sheet with the instrument case until the monthly records have been copied.\n\nBefore leaving the station, return the marker to its case and wipe the surface of the atlas drawer with a dry cloth. Label the case with the date of the next inspection. The printed procedure remains in the station folder and includes space for local amendments approved during the seasonal review.\n\n```sh\nindex --station 2 --repeat 3\n```\n\n<table><tr><th>Band</th><th>sheets</th></tr><tr><td>Low</td><td>3</td></tr><tr><td>High</td><td>10</td></tr></table>",
+      "required": [
+        "Run a dry check before launching the official measurement",
+        "record the highest and lowest values in sheets"
+      ],
+      "boilerplate": [
+        "Browse our membership catalog",
+        "Visit the community archive"
+      ]
+    }
+  },
+  {
+    "id": "good-long-3",
+    "file": "good-long-3.html",
+    "type": "good-long",
+    "split": "held-out",
+    "expected": "ok",
+    "encoding": "utf-8",
+    "status": 200,
+    "reference": {
+      "markdown": "# Rehearsal room acoustics\n\nAcoustic panels are inspected before the first shift begins. The inspection record uses the same units throughout, and each reading includes the date, the weather, and the condition of the wall bracket. The procedure below is for a single station. Replicate the procedure independently when the job covers several stations.\n\nClear the area around the wall bracket before preparing the instrument. Place the reference marker far enough from the edge to remain steady when the surface is disturbed. Make a note of any scratches, stains, or loose fittings so a later observer can tell which changes occurred after the inspection.\n\nRun a dry check before launching the official measurement. Use the command shown below and compare the first result against the low reference value in the table. A discrepancy greater than two decibels is a reason to repeat the setup. Ask a second observer to record the reading when the pointer is difficult to see.\n\nEnter the formal reading in the station log and record the highest and lowest values in decibels. If readings vary during the observation period, keep the underlying entries and add a sentence describing what changed. Keep the handwritten sheet with the instrument case until the monthly records have been copied.\n\nBefore leaving the station, return the marker to its case and wipe the surface of the wall bracket with a dry cloth. Label the case with the date of the next inspection. The printed procedure remains in the station folder and includes space for local amendments approved during the seasonal review.\n\n```sh\nmeasure --station 3 --repeat 3\n```\n\n<table><tr><th>Band</th><th>decibels</th></tr><tr><td>Low</td><td>4</td></tr><tr><td>High</td><td>11</td></tr></table>",
+      "required": [
+        "Run a dry check before launching the official measurement",
+        "record the highest and lowest values in decibels"
+      ],
+      "boilerplate": [
+        "Browse our membership catalog",
+        "Visit the community archive"
+      ]
+    }
+  },
+  {
+    "id": "good-long-4",
+    "file": "good-long-4.html",
+    "type": "good-long",
+    "split": "held-out",
+    "expected": "ok",
+    "encoding": "utf-8",
+    "status": 200,
+    "reference": {
+      "markdown": "# Millpond level log\n\nPond gauges are inspected before the first shift begins. The inspection record uses the same units throughout, and each reading includes the date, the weather, and the condition of the still basin. The procedure below is for a single station. Replicate the procedure independently when the job covers several stations.\n\nClear the area around the still basin before preparing the instrument. Place the reference marker far enough from the edge to remain steady when the surface is disturbed. Make a note of any scratches, stains, or loose fittings so a later observer can tell which changes occurred after the inspection.\n\nRun a dry check before launching the official measurement. Use the command shown below and compare the first result against the low reference value in the table. A discrepancy greater than two centimetres is a reason to repeat the setup. Ask a second observer to record the reading when the pointer is difficult to see.\n\nEnter the formal reading in the station log and record the highest and lowest values in centimetres. If readings vary during the observation period, keep the underlying entries and add a sentence describing what changed. Keep the handwritten sheet with the instrument case until the monthly records have been copied.\n\nBefore leaving the station, return the marker to its case and wipe the surface of the still basin with a dry cloth. Label the case with the date of the next inspection. The printed procedure remains in the station folder and includes space for local amendments approved during the seasonal review.\n\n```sh\nrecord --station 4 --repeat 3\n```\n\n<table><tr><th>Band</th><th>centimetres</th></tr><tr><td>Low</td><td>5</td></tr><tr><td>High</td><td>12</td></tr></table>",
+      "required": [
+        "Run a dry check before launching the official measurement",
+        "record the highest and lowest values in centimetres"
+      ],
+      "boilerplate": [
+        "Browse our membership catalog",
+        "Visit the community archive"
+      ]
+    }
+  },
+  {
+    "id": "js-shell-1",
+    "file": "js-shell-1.html",
+    "type": "js-shell",
+    "split": "tuning",
+    "expected": "needs-js",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "js-shell-2",
+    "file": "js-shell-2.html",
+    "type": "js-shell",
+    "split": "tuning",
+    "expected": "needs-js",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "js-shell-3",
+    "file": "js-shell-3.html",
+    "type": "js-shell",
+    "split": "held-out",
+    "expected": "needs-js",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "js-shell-4",
+    "file": "js-shell-4.html",
+    "type": "js-shell",
+    "split": "held-out",
+    "expected": "needs-js",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "js-long-menu-1",
+    "file": "js-long-menu-1.html",
+    "type": "js-long-menu",
+    "split": "tuning",
+    "expected": "needs-js",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "js-long-menu-2",
+    "file": "js-long-menu-2.html",
+    "type": "js-long-menu",
+    "split": "tuning",
+    "expected": "needs-js",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "js-long-menu-3",
+    "file": "js-long-menu-3.html",
+    "type": "js-long-menu",
+    "split": "held-out",
+    "expected": "needs-js",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "js-long-menu-4",
+    "file": "js-long-menu-4.html",
+    "type": "js-long-menu",
+    "split": "held-out",
+    "expected": "needs-js",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "bot-check-1",
+    "file": "bot-check-1.html",
+    "type": "bot-check",
+    "split": "tuning",
+    "expected": "blocked",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "bot-check-2",
+    "file": "bot-check-2.html",
+    "type": "bot-check",
+    "split": "tuning",
+    "expected": "blocked",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "bot-check-3",
+    "file": "bot-check-3.html",
+    "type": "bot-check",
+    "split": "held-out",
+    "expected": "blocked",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "bot-check-4",
+    "file": "bot-check-4.html",
+    "type": "bot-check",
+    "split": "held-out",
+    "expected": "blocked",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "login-wall-1",
+    "file": "login-wall-1.html",
+    "type": "login-wall",
+    "split": "tuning",
+    "expected": "login-wall",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "login-wall-2",
+    "file": "login-wall-2.html",
+    "type": "login-wall",
+    "split": "tuning",
+    "expected": "login-wall",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "login-wall-3",
+    "file": "login-wall-3.html",
+    "type": "login-wall",
+    "split": "held-out",
+    "expected": "login-wall",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "login-wall-4",
+    "file": "login-wall-4.html",
+    "type": "login-wall",
+    "split": "held-out",
+    "expected": "login-wall",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "soft-404-1",
+    "file": "soft-404-1.html",
+    "type": "soft-404",
+    "split": "tuning",
+    "expected": "not-found",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "soft-404-2",
+    "file": "soft-404-2.html",
+    "type": "soft-404",
+    "split": "tuning",
+    "expected": "not-found",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "soft-404-3",
+    "file": "soft-404-3.html",
+    "type": "soft-404",
+    "split": "held-out",
+    "expected": "not-found",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "soft-404-4",
+    "file": "soft-404-4.html",
+    "type": "soft-404",
+    "split": "held-out",
+    "expected": "not-found",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "consent-wall-1",
+    "file": "consent-wall-1.html",
+    "type": "consent-wall",
+    "split": "tuning",
+    "expected": "consent-wall",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "consent-wall-2",
+    "file": "consent-wall-2.html",
+    "type": "consent-wall",
+    "split": "tuning",
+    "expected": "consent-wall",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "consent-wall-3",
+    "file": "consent-wall-3.html",
+    "type": "consent-wall",
+    "split": "held-out",
+    "expected": "consent-wall",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "consent-wall-4",
+    "file": "consent-wall-4.html",
+    "type": "consent-wall",
+    "split": "held-out",
+    "expected": "consent-wall",
+    "encoding": "utf-8",
+    "status": 200
+  },
+  {
+    "id": "legacy-western-1",
+    "file": "legacy-western-1.html",
+    "type": "legacy-western",
+    "split": "tuning",
+    "expected": "ok",
+    "encoding": "windows-1252",
+    "status": 200,
+    "reference": {
+      "markdown": "# Café hours\n\nThe café’s courtyard opens at six on Thursdays.",
+      "required": [
+        "The café’s courtyard opens at six on Thursdays."
+      ],
+      "boilerplate": []
+    }
+  },
+  {
+    "id": "legacy-western-2",
+    "file": "legacy-western-2.html",
+    "type": "legacy-western",
+    "split": "tuning",
+    "expected": "ok",
+    "encoding": "iso-8859-1",
+    "status": 200,
+    "reference": {
+      "markdown": "# Réunion publique\n\nLa réunion commence à dix heures. Le café prépare le déjeuner.",
+      "required": [
+        "La réunion commence à dix heures. Le café prépare le déjeuner."
+      ],
+      "boilerplate": []
+    }
+  },
+  {
+    "id": "legacy-western-3",
+    "file": "legacy-western-3.html",
+    "type": "legacy-western",
+    "split": "held-out",
+    "expected": "ok",
+    "encoding": "windows-1252",
+    "status": 200,
+    "reference": {
+      "markdown": "# Maker’s sale\n\nThe shop offers a €12 voucher for small repairs.",
+      "required": [
+        "The shop offers a €12 voucher for small repairs."
+      ],
+      "boilerplate": []
+    }
+  },
+  {
+    "id": "legacy-western-4",
+    "file": "legacy-western-4.html",
+    "type": "legacy-western",
+    "split": "held-out",
+    "expected": "ok",
+    "encoding": "iso-8859-1",
+    "status": 200,
+    "reference": {
+      "markdown": "# Café da estação\n\nA estação abre às seis. O café serve pão e chá.",
+      "required": [
+        "A estação abre às seis. O café serve pão e chá."
+      ],
+      "boilerplate": []
+    }
+  },
+  {
+    "id": "legacy-other-1",
+    "file": "legacy-other-1.html",
+    "type": "legacy-other",
+    "split": "tuning",
+    "expected": "ok",
+    "encoding": "shift_jis",
+    "status": 200,
+    "reference": {
+      "markdown": "# 庭園案内\n\n庭園は土曜日の朝に開きます。",
+      "required": [
+        "庭園は土曜日の朝に開きます。"
+      ],
+      "boilerplate": []
+    }
+  },
+  {
+    "id": "legacy-other-2",
+    "file": "legacy-other-2.html",
+    "type": "legacy-other",
+    "split": "tuning",
+    "expected": "ok",
+    "encoding": "koi8-r",
+    "status": 200,
+    "reference": {
+      "markdown": "# График мастерской\n\nМастерская открывается утром в среду.",
+      "required": [
+        "Мастерская открывается утром в среду."
+      ],
+      "boilerplate": []
+    }
+  },
+  {
+    "id": "legacy-other-3",
+    "file": "legacy-other-3.html",
+    "type": "legacy-other",
+    "split": "held-out",
+    "expected": "ok",
+    "encoding": "big5",
+    "status": 200,
+    "reference": {
+      "markdown": "# 花園公告\n\n花園在星期六上午開放。",
+      "required": [
+        "花園在星期六上午開放。"
+      ],
+      "boilerplate": []
+    }
+  },
+  {
+    "id": "legacy-other-4",
+    "file": "legacy-other-4.html",
+    "type": "legacy-other",
+    "split": "held-out",
+    "expected": "ok",
+    "encoding": "euc-kr",
+    "status": 200,
+    "reference": {
+      "markdown": "# 도서관 안내\n\n도서관은 월요일 아침에 열립니다.",
+      "required": [
+        "도서관은 월요일 아침에 열립니다."
+      ],
+      "boilerplate": []
+    }
+  }
+]

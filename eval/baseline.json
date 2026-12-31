@@ -1,0 +1,4394 @@
+{
+  "published_trafilatura_comparison": {
+    "absolute_tolerance": 0.03,
+    "metrics": {
+      "code_edit": {
+        "delta": -0.05278225705504769,
+        "observed": 0.12731774294495232,
+        "published": 0.1801
+      },
+      "formula_edit": {
+        "delta": -0.3418999253101009,
+        "observed": 0.28180007468989915,
+        "published": 0.6237
+      },
+      "overall": {
+        "delta": -0.11557846495403801,
+        "observed": 0.285721535045962,
+        "published": 0.4013
+      },
+      "table_TEDS": {
+        "delta": -0.15886726844880175,
+        "observed": 0.14103273155119825,
+        "published": 0.2999
+      },
+      "table_edit": {
+        "delta": 0.04043379198425395,
+        "observed": 0.16063379198425395,
+        "published": 0.1202
+      },
+      "text_edit": {
+        "delta": -0.06477666594049392,
+        "observed": 0.717823334059506,
+        "published": 0.7826
+      }
+    },
+    "source": "https://github.com/opendatalab/WebMainBench/tree/ed2e22efc222d9e3f4f7a1af943d1020a61edce7#fine-grained-metrics-on-545-sample-subset"
+  },
+  "reproducibility": {
+    "concurrent_smoke_command_failures": {
+      "trafilatura": {
+        "js-long-menu-3": "timeout"
+      }
+    },
+    "smoke_quality_equal": true,
+    "smoke_timed_repeat_seconds": 10.06,
+    "webmainbench_indented_code_matches_unchanged_on_primary_extraction": 1635,
+    "webmainbench_trafilatura_quality_equal_across_three_runs": true
+  },
+  "schema_version": 1,
+  "smoke": {
+    "datasets": {
+      "synthetic": {
+        "results": {
+          "all-text": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 27,
+                "p95": 429,
+                "total": 3979
+              },
+              "pages": 40,
+              "peak_rss_bytes": 13713408,
+              "time_ms": {
+                "p50": 26.44054200000001,
+                "p95": 31.34374999999956
+              }
+            },
+            "page_results": {
+              "good-long-1": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": 0.0,
+                  "f1": 0.9440559440559441,
+                  "precision": 0.9608540925266904,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-2": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": 0.0,
+                  "f1": 0.9440559440559441,
+                  "precision": 0.9608540925266904,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-3": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": 0.0,
+                  "f1": 0.9440559440559441,
+                  "precision": 0.9608540925266904,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-4": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": 0.0,
+                  "f1": 0.9440559440559441,
+                  "precision": 0.9608540925266904,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-short-1": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": null,
+                  "f1": 0.8,
+                  "precision": 0.6666666666666666,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-2": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": null,
+                  "f1": 0.8135593220338984,
+                  "precision": 0.6857142857142857,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-3": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": null,
+                  "f1": 0.8135593220338984,
+                  "precision": 0.6857142857142857,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-4": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": null,
+                  "f1": 0.8148148148148148,
+                  "precision": 0.6875,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "legacy-other-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.8,
+                  "precision": 0.6666666666666666,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.875,
+                  "precision": 0.7777777777777778,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.8,
+                  "precision": 0.6666666666666666,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.8571428571428571,
+                  "precision": 0.75,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-western-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.9166666666666666,
+                  "precision": 0.8461538461538461,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.9285714285714286,
+                  "precision": 0.8666666666666667,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.8888888888888888,
+                  "precision": 0.8,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.9032258064516129,
+                  "precision": 0.8235294117647058,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "good-long": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "code_edit": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4,
+                    "table_TEDS": 4,
+                    "table_edit": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 1,
+                    "code_edit": 0.0,
+                    "f1": 0.9440559440559441,
+                    "precision": 0.9608540925266904,
+                    "recall": 0.9278350515463918,
+                    "required_snippet_recall": 1,
+                    "table_TEDS": 0.0,
+                    "table_edit": 0.0
+                  },
+                  "pages": 4
+                },
+                "good-short": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 1,
+                    "f1": 0.8104833647206529,
+                    "precision": 0.6813988095238095,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-other": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.8330357142857143,
+                    "precision": 0.7152777777777778,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-western": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.9093381976446493,
+                    "precision": 0.8340874811463047,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "boilerplate_leak": 8,
+                  "code_edit": 4,
+                  "f1": 16,
+                  "precision": 16,
+                  "recall": 16,
+                  "required_snippet_recall": 16,
+                  "table_TEDS": 4,
+                  "table_edit": 4
+                },
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": 0.0,
+                  "f1": 0.8742283051767401,
+                  "precision": 0.7979045402436455,
+                  "recall": 0.981958762886598,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "pages": 16
+              }
+            },
+            "verdicts": {
+              "held-out": {
+                "confusion": {
+                  "blocked": {
+                    "ok": 2
+                  },
+                  "consent-wall": {
+                    "ok": 2
+                  },
+                  "login-wall": {
+                    "ok": 2
+                  },
+                  "needs-js": {
+                    "ok": 4
+                  },
+                  "not-found": {
+                    "ok": 2
+                  },
+                  "ok": {
+                    "ok": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": 0.0,
+                  "reported": 8
+                },
+                "pages": 20,
+                "reported": 20,
+                "silent_failures": {
+                  "count": 12,
+                  "ids": [
+                    "js-shell-3",
+                    "js-shell-4",
+                    "js-long-menu-3",
+                    "js-long-menu-4",
+                    "bot-check-3",
+                    "bot-check-4",
+                    "login-wall-3",
+                    "login-wall-4",
+                    "soft-404-3",
+                    "soft-404-4",
+                    "consent-wall-3",
+                    "consent-wall-4"
+                  ],
+                  "of": 12,
+                  "rate": 1.0,
+                  "reported": 12
+                },
+                "wrong_verdicts": {
+                  "bot-check-3": {
+                    "actual": "ok",
+                    "expected": "blocked"
+                  },
+                  "bot-check-4": {
+                    "actual": "ok",
+                    "expected": "blocked"
+                  },
+                  "consent-wall-3": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "consent-wall-4": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "js-long-menu-3": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-long-menu-4": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-shell-3": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-shell-4": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "login-wall-3": {
+                    "actual": "ok",
+                    "expected": "login-wall"
+                  },
+                  "login-wall-4": {
+                    "actual": "ok",
+                    "expected": "login-wall"
+                  },
+                  "soft-404-3": {
+                    "actual": "ok",
+                    "expected": "not-found"
+                  },
+                  "soft-404-4": {
+                    "actual": "ok",
+                    "expected": "not-found"
+                  }
+                }
+              },
+              "tuning": {
+                "confusion": {
+                  "blocked": {
+                    "ok": 2
+                  },
+                  "consent-wall": {
+                    "ok": 2
+                  },
+                  "login-wall": {
+                    "ok": 2
+                  },
+                  "needs-js": {
+                    "ok": 4
+                  },
+                  "not-found": {
+                    "ok": 2
+                  },
+                  "ok": {
+                    "ok": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": 0.0,
+                  "reported": 8
+                },
+                "pages": 20,
+                "reported": 20,
+                "silent_failures": {
+                  "count": 12,
+                  "ids": [
+                    "js-shell-1",
+                    "js-shell-2",
+                    "js-long-menu-1",
+                    "js-long-menu-2",
+                    "bot-check-1",
+                    "bot-check-2",
+                    "login-wall-1",
+                    "login-wall-2",
+                    "soft-404-1",
+                    "soft-404-2",
+                    "consent-wall-1",
+                    "consent-wall-2"
+                  ],
+                  "of": 12,
+                  "rate": 1.0,
+                  "reported": 12
+                },
+                "wrong_verdicts": {
+                  "bot-check-1": {
+                    "actual": "ok",
+                    "expected": "blocked"
+                  },
+                  "bot-check-2": {
+                    "actual": "ok",
+                    "expected": "blocked"
+                  },
+                  "consent-wall-1": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "consent-wall-2": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "js-long-menu-1": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-long-menu-2": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-shell-1": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-shell-2": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "login-wall-1": {
+                    "actual": "ok",
+                    "expected": "login-wall"
+                  },
+                  "login-wall-2": {
+                    "actual": "ok",
+                    "expected": "login-wall"
+                  },
+                  "soft-404-1": {
+                    "actual": "ok",
+                    "expected": "not-found"
+                  },
+                  "soft-404-2": {
+                    "actual": "ok",
+                    "expected": "not-found"
+                  }
+                }
+              }
+            }
+          },
+          "blood": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 20,
+                "p95": 421,
+                "total": 2358
+              },
+              "pages": 40,
+              "peak_rss_bytes": 3063808,
+              "time_ms": {
+                "p50": 7.661917000000074,
+                "p95": 7.949333000000003
+              }
+            },
+            "page_results": {
+              "good-long-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-short-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "legacy-other-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-western-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "good-long": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "code_edit": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4,
+                    "table_TEDS": 4,
+                    "table_edit": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "code_edit": 1.0,
+                    "f1": 0.9625668449197861,
+                    "precision": 1.0,
+                    "recall": 0.9278350515463918,
+                    "required_snippet_recall": 1,
+                    "table_TEDS": 1.0,
+                    "table_edit": 1.0
+                  },
+                  "pages": 4
+                },
+                "good-short": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "f1": 1.0,
+                    "precision": 1.0,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-other": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0
+                  },
+                  "pages": 4
+                },
+                "legacy-western": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 1.0,
+                    "precision": 1.0,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "boilerplate_leak": 8,
+                  "code_edit": 4,
+                  "f1": 16,
+                  "precision": 16,
+                  "recall": 16,
+                  "required_snippet_recall": 16,
+                  "table_TEDS": 4,
+                  "table_edit": 4
+                },
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.7406417112299465,
+                  "precision": 0.75,
+                  "recall": 0.731958762886598,
+                  "required_snippet_recall": 0.75,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "pages": 16
+              }
+            },
+            "verdicts": {
+              "held-out": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              },
+              "tuning": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              }
+            }
+          },
+          "blood-judge": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 20,
+                "p95": 421,
+                "total": 2339
+              },
+              "pages": 40,
+              "peak_rss_bytes": 2310144,
+              "time_ms": {
+                "p50": 7.51004200000005,
+                "p95": 8.132541999999354
+              }
+            },
+            "page_results": {
+              "good-long-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-short-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "legacy-other-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-western-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "good-long": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "code_edit": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4,
+                    "table_TEDS": 4,
+                    "table_edit": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "code_edit": 1.0,
+                    "f1": 0.9625668449197861,
+                    "precision": 1.0,
+                    "recall": 0.9278350515463918,
+                    "required_snippet_recall": 1,
+                    "table_TEDS": 1.0,
+                    "table_edit": 1.0
+                  },
+                  "pages": 4
+                },
+                "good-short": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "f1": 1.0,
+                    "precision": 1.0,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-other": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0
+                  },
+                  "pages": 4
+                },
+                "legacy-western": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 1.0,
+                    "precision": 1.0,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "boilerplate_leak": 8,
+                  "code_edit": 4,
+                  "f1": 16,
+                  "precision": 16,
+                  "recall": 16,
+                  "required_snippet_recall": 16,
+                  "table_TEDS": 4,
+                  "table_edit": 4
+                },
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.7406417112299465,
+                  "precision": 0.75,
+                  "recall": 0.731958762886598,
+                  "required_snippet_recall": 0.75,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "pages": 16
+              }
+            },
+            "verdicts": {
+              "held-out": {
+                "confusion": {
+                  "blocked": {
+                    "blocked": 2
+                  },
+                  "consent-wall": {
+                    "ok": 2
+                  },
+                  "login-wall": {
+                    "login-wall": 2
+                  },
+                  "needs-js": {
+                    "needs-js": 4
+                  },
+                  "not-found": {
+                    "not-found": 2
+                  },
+                  "ok": {
+                    "ok": 6,
+                    "partial": 2
+                  }
+                },
+                "false_alarms": {
+                  "count": 2,
+                  "ids": [
+                    "legacy-other-3",
+                    "legacy-other-4"
+                  ],
+                  "of": 8,
+                  "rate": 0.25,
+                  "reported": 8
+                },
+                "pages": 20,
+                "reported": 20,
+                "silent_failures": {
+                  "count": 2,
+                  "ids": [
+                    "consent-wall-3",
+                    "consent-wall-4"
+                  ],
+                  "of": 12,
+                  "rate": 0.16666666666666666,
+                  "reported": 12
+                },
+                "wrong_verdicts": {
+                  "consent-wall-3": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "consent-wall-4": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "legacy-other-3": {
+                    "actual": "partial",
+                    "expected": "ok"
+                  },
+                  "legacy-other-4": {
+                    "actual": "partial",
+                    "expected": "ok"
+                  }
+                }
+              },
+              "tuning": {
+                "confusion": {
+                  "blocked": {
+                    "blocked": 2
+                  },
+                  "consent-wall": {
+                    "ok": 2
+                  },
+                  "login-wall": {
+                    "login-wall": 2
+                  },
+                  "needs-js": {
+                    "needs-js": 4
+                  },
+                  "not-found": {
+                    "not-found": 2
+                  },
+                  "ok": {
+                    "ok": 6,
+                    "partial": 2
+                  }
+                },
+                "false_alarms": {
+                  "count": 2,
+                  "ids": [
+                    "legacy-other-1",
+                    "legacy-other-2"
+                  ],
+                  "of": 8,
+                  "rate": 0.25,
+                  "reported": 8
+                },
+                "pages": 20,
+                "reported": 20,
+                "silent_failures": {
+                  "count": 2,
+                  "ids": [
+                    "consent-wall-1",
+                    "consent-wall-2"
+                  ],
+                  "of": 12,
+                  "rate": 0.16666666666666666,
+                  "reported": 12
+                },
+                "wrong_verdicts": {
+                  "consent-wall-1": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "consent-wall-2": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "legacy-other-1": {
+                    "actual": "partial",
+                    "expected": "ok"
+                  },
+                  "legacy-other-2": {
+                    "actual": "partial",
+                    "expected": "ok"
+                  }
+                }
+              }
+            }
+          },
+          "empty": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 0,
+                "p95": 0,
+                "total": 0
+              },
+              "pages": 40,
+              "peak_rss_bytes": 13615104,
+              "time_ms": {
+                "p50": 26.58037499999999,
+                "p95": 40.39733299999959
+              }
+            },
+            "page_results": {
+              "good-long-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-short-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "legacy-other-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-western-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "good-long": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "code_edit": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4,
+                    "table_TEDS": 4,
+                    "table_edit": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "code_edit": 0.0,
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0,
+                    "table_TEDS": 0.0,
+                    "table_edit": 0.0
+                  },
+                  "pages": 4
+                },
+                "good-short": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0
+                  },
+                  "pages": 4
+                },
+                "legacy-other": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0
+                  },
+                  "pages": 4
+                },
+                "legacy-western": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0
+                  },
+                  "pages": 4
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "boilerplate_leak": 8,
+                  "code_edit": 4,
+                  "f1": 16,
+                  "precision": 16,
+                  "recall": 16,
+                  "required_snippet_recall": 16,
+                  "table_TEDS": 4,
+                  "table_edit": 4
+                },
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "pages": 16
+              }
+            },
+            "verdicts": {
+              "held-out": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              },
+              "tuning": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              }
+            }
+          },
+          "trafilatura": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 22,
+                "p95": 419,
+                "total": 3786
+              },
+              "pages": 40,
+              "peak_rss_bytes": 80609280,
+              "time_ms": {
+                "p50": 168.4410000000005,
+                "p95": 220.70837500000096
+              }
+            },
+            "page_results": {
+              "good-long-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-short-1": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": null,
+                  "f1": 0.8333333333333334,
+                  "precision": 0.7142857142857143,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.6956521739130435,
+                  "precision": 0.5333333333333333,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.6956521739130435,
+                  "precision": 0.5333333333333333,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.9523809523809523,
+                  "precision": 1.0,
+                  "recall": 0.9090909090909091,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "legacy-other-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-western-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "good-long": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "code_edit": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4,
+                    "table_TEDS": 4,
+                    "table_edit": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "code_edit": 0.0,
+                    "f1": 0.9625668449197861,
+                    "precision": 1.0,
+                    "recall": 0.9278350515463918,
+                    "required_snippet_recall": 1,
+                    "table_TEDS": 1.0,
+                    "table_edit": 1.0
+                  },
+                  "pages": 4
+                },
+                "good-short": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0.25,
+                    "f1": 0.7942546583850931,
+                    "precision": 0.6952380952380952,
+                    "recall": 0.9772727272727273,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-other": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 1.0,
+                    "precision": 1.0,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-western": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 1.0,
+                    "precision": 1.0,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "boilerplate_leak": 8,
+                  "code_edit": 4,
+                  "f1": 16,
+                  "precision": 16,
+                  "recall": 16,
+                  "required_snippet_recall": 16,
+                  "table_TEDS": 4,
+                  "table_edit": 4
+                },
+                "metrics": {
+                  "boilerplate_leak": 0.125,
+                  "code_edit": 0.0,
+                  "f1": 0.9392053758262198,
+                  "precision": 0.9238095238095239,
+                  "recall": 0.9762769447047798,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "pages": 16
+              }
+            },
+            "verdicts": {
+              "held-out": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              },
+              "tuning": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              }
+            }
+          }
+        },
+        "source": {
+          "sha256": "8e4d29145595071736ac59a368a71e3321d684317252a6c198e9a82e6732d188"
+        }
+      }
+    },
+    "mode": "smoke",
+    "runner": {
+      "architecture": "arm64",
+      "python": "3.9.6",
+      "system": "Darwin",
+      "timeout_seconds": 1
+    },
+    "schema_version": 1,
+    "tools": {
+      "all-text": {
+        "command": [
+          "/usr/bin/python3",
+          "eval/adapters/control.py",
+          "all-text"
+        ],
+        "version": "synthetic-v1"
+      },
+      "blood": {
+        "command": [
+          "/tmp/u1-engine-a5e2960/src/blood_scraper",
+          "extract-stdin"
+        ],
+        "version": "a5e2960"
+      },
+      "blood-judge": {
+        "command": [
+          "/tmp/u1-engine-judge-a5e2960/src/blood_scraper"
+        ],
+        "version": "a5e2960"
+      },
+      "empty": {
+        "command": [
+          "/usr/bin/python3",
+          "eval/adapters/control.py",
+          "empty"
+        ],
+        "version": "synthetic-v1"
+      },
+      "trafilatura": {
+        "command": [
+          "/tmp/u1-trafilatura/bin/python",
+          "eval/adapters/trafilatura_stdin.py"
+        ],
+        "version": "2.0.0"
+      }
+    },
+    "unavailable_datasets": {}
+  },
+  "unavailable_datasets": {
+    "wcxb": "Zenodo returned HTTP 403. The pinned corpus was unavailable."
+  },
+  "webmainbench": {
+    "batches": [
+      [
+        "blood",
+        "trafilatura"
+      ],
+      [
+        "empty",
+        "all-text"
+      ]
+    ],
+    "datasets": {
+      "synthetic": {
+        "results": {
+          "all-text": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 27,
+                "p95": 429,
+                "total": 3979
+              },
+              "pages": 40,
+              "peak_rss_bytes": 13615104,
+              "time_ms": {
+                "p50": 26.444874999999925,
+                "p95": 26.709542000000308
+              }
+            },
+            "page_results": {
+              "good-long-1": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": 0.0,
+                  "f1": 0.9440559440559441,
+                  "precision": 0.9608540925266904,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-2": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": 0.0,
+                  "f1": 0.9440559440559441,
+                  "precision": 0.9608540925266904,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-3": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": 0.0,
+                  "f1": 0.9440559440559441,
+                  "precision": 0.9608540925266904,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-4": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": 0.0,
+                  "f1": 0.9440559440559441,
+                  "precision": 0.9608540925266904,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-short-1": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": null,
+                  "f1": 0.8,
+                  "precision": 0.6666666666666666,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-2": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": null,
+                  "f1": 0.8135593220338984,
+                  "precision": 0.6857142857142857,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-3": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": null,
+                  "f1": 0.8135593220338984,
+                  "precision": 0.6857142857142857,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-4": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": null,
+                  "f1": 0.8148148148148148,
+                  "precision": 0.6875,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "legacy-other-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.8,
+                  "precision": 0.6666666666666666,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.875,
+                  "precision": 0.7777777777777778,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.8,
+                  "precision": 0.6666666666666666,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.8571428571428571,
+                  "precision": 0.75,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-western-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.9166666666666666,
+                  "precision": 0.8461538461538461,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.9285714285714286,
+                  "precision": 0.8666666666666667,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.8888888888888888,
+                  "precision": 0.8,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.9032258064516129,
+                  "precision": 0.8235294117647058,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "good-long": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "code_edit": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4,
+                    "table_TEDS": 4,
+                    "table_edit": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 1,
+                    "code_edit": 0.0,
+                    "f1": 0.9440559440559441,
+                    "precision": 0.9608540925266904,
+                    "recall": 0.9278350515463918,
+                    "required_snippet_recall": 1,
+                    "table_TEDS": 0.0,
+                    "table_edit": 0.0
+                  },
+                  "pages": 4
+                },
+                "good-short": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 1,
+                    "f1": 0.8104833647206529,
+                    "precision": 0.6813988095238095,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-other": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.8330357142857143,
+                    "precision": 0.7152777777777778,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-western": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.9093381976446493,
+                    "precision": 0.8340874811463047,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "boilerplate_leak": 8,
+                  "code_edit": 4,
+                  "f1": 16,
+                  "precision": 16,
+                  "recall": 16,
+                  "required_snippet_recall": 16,
+                  "table_TEDS": 4,
+                  "table_edit": 4
+                },
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": 0.0,
+                  "f1": 0.8742283051767401,
+                  "precision": 0.7979045402436455,
+                  "recall": 0.981958762886598,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "pages": 16
+              }
+            },
+            "verdicts": {
+              "held-out": {
+                "confusion": {
+                  "blocked": {
+                    "ok": 2
+                  },
+                  "consent-wall": {
+                    "ok": 2
+                  },
+                  "login-wall": {
+                    "ok": 2
+                  },
+                  "needs-js": {
+                    "ok": 4
+                  },
+                  "not-found": {
+                    "ok": 2
+                  },
+                  "ok": {
+                    "ok": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": 0.0,
+                  "reported": 8
+                },
+                "pages": 20,
+                "reported": 20,
+                "silent_failures": {
+                  "count": 12,
+                  "ids": [
+                    "js-shell-3",
+                    "js-shell-4",
+                    "js-long-menu-3",
+                    "js-long-menu-4",
+                    "bot-check-3",
+                    "bot-check-4",
+                    "login-wall-3",
+                    "login-wall-4",
+                    "soft-404-3",
+                    "soft-404-4",
+                    "consent-wall-3",
+                    "consent-wall-4"
+                  ],
+                  "of": 12,
+                  "rate": 1.0,
+                  "reported": 12
+                },
+                "wrong_verdicts": {
+                  "bot-check-3": {
+                    "actual": "ok",
+                    "expected": "blocked"
+                  },
+                  "bot-check-4": {
+                    "actual": "ok",
+                    "expected": "blocked"
+                  },
+                  "consent-wall-3": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "consent-wall-4": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "js-long-menu-3": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-long-menu-4": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-shell-3": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-shell-4": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "login-wall-3": {
+                    "actual": "ok",
+                    "expected": "login-wall"
+                  },
+                  "login-wall-4": {
+                    "actual": "ok",
+                    "expected": "login-wall"
+                  },
+                  "soft-404-3": {
+                    "actual": "ok",
+                    "expected": "not-found"
+                  },
+                  "soft-404-4": {
+                    "actual": "ok",
+                    "expected": "not-found"
+                  }
+                }
+              },
+              "tuning": {
+                "confusion": {
+                  "blocked": {
+                    "ok": 2
+                  },
+                  "consent-wall": {
+                    "ok": 2
+                  },
+                  "login-wall": {
+                    "ok": 2
+                  },
+                  "needs-js": {
+                    "ok": 4
+                  },
+                  "not-found": {
+                    "ok": 2
+                  },
+                  "ok": {
+                    "ok": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": 0.0,
+                  "reported": 8
+                },
+                "pages": 20,
+                "reported": 20,
+                "silent_failures": {
+                  "count": 12,
+                  "ids": [
+                    "js-shell-1",
+                    "js-shell-2",
+                    "js-long-menu-1",
+                    "js-long-menu-2",
+                    "bot-check-1",
+                    "bot-check-2",
+                    "login-wall-1",
+                    "login-wall-2",
+                    "soft-404-1",
+                    "soft-404-2",
+                    "consent-wall-1",
+                    "consent-wall-2"
+                  ],
+                  "of": 12,
+                  "rate": 1.0,
+                  "reported": 12
+                },
+                "wrong_verdicts": {
+                  "bot-check-1": {
+                    "actual": "ok",
+                    "expected": "blocked"
+                  },
+                  "bot-check-2": {
+                    "actual": "ok",
+                    "expected": "blocked"
+                  },
+                  "consent-wall-1": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "consent-wall-2": {
+                    "actual": "ok",
+                    "expected": "consent-wall"
+                  },
+                  "js-long-menu-1": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-long-menu-2": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-shell-1": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "js-shell-2": {
+                    "actual": "ok",
+                    "expected": "needs-js"
+                  },
+                  "login-wall-1": {
+                    "actual": "ok",
+                    "expected": "login-wall"
+                  },
+                  "login-wall-2": {
+                    "actual": "ok",
+                    "expected": "login-wall"
+                  },
+                  "soft-404-1": {
+                    "actual": "ok",
+                    "expected": "not-found"
+                  },
+                  "soft-404-2": {
+                    "actual": "ok",
+                    "expected": "not-found"
+                  }
+                }
+              }
+            }
+          },
+          "blood": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 20,
+                "p95": 421,
+                "total": 2358
+              },
+              "pages": 40,
+              "peak_rss_bytes": 3080192,
+              "time_ms": {
+                "p50": 7.826290999999763,
+                "p95": 8.063167000000426
+              }
+            },
+            "page_results": {
+              "good-long-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-short-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "legacy-other-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-western-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "good-long": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "code_edit": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4,
+                    "table_TEDS": 4,
+                    "table_edit": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "code_edit": 1.0,
+                    "f1": 0.9625668449197861,
+                    "precision": 1.0,
+                    "recall": 0.9278350515463918,
+                    "required_snippet_recall": 1,
+                    "table_TEDS": 1.0,
+                    "table_edit": 1.0
+                  },
+                  "pages": 4
+                },
+                "good-short": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "f1": 1.0,
+                    "precision": 1.0,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-other": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0
+                  },
+                  "pages": 4
+                },
+                "legacy-western": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 1.0,
+                    "precision": 1.0,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "boilerplate_leak": 8,
+                  "code_edit": 4,
+                  "f1": 16,
+                  "precision": 16,
+                  "recall": 16,
+                  "required_snippet_recall": 16,
+                  "table_TEDS": 4,
+                  "table_edit": 4
+                },
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 1.0,
+                  "f1": 0.7406417112299465,
+                  "precision": 0.75,
+                  "recall": 0.731958762886598,
+                  "required_snippet_recall": 0.75,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "pages": 16
+              }
+            },
+            "verdicts": {
+              "held-out": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              },
+              "tuning": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              }
+            }
+          },
+          "empty": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 0,
+                "p95": 0,
+                "total": 0
+              },
+              "pages": 40,
+              "peak_rss_bytes": 13385728,
+              "time_ms": {
+                "p50": 26.47024999999997,
+                "p95": 27.072958000000007
+              }
+            },
+            "page_results": {
+              "good-long-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-long-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "type": "good-long"
+              },
+              "good-short-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "legacy-other-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-western-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "good-long": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "code_edit": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4,
+                    "table_TEDS": 4,
+                    "table_edit": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "code_edit": 0.0,
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0,
+                    "table_TEDS": 0.0,
+                    "table_edit": 0.0
+                  },
+                  "pages": 4
+                },
+                "good-short": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0
+                  },
+                  "pages": 4
+                },
+                "legacy-other": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0
+                  },
+                  "pages": 4
+                },
+                "legacy-western": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 0.0,
+                    "precision": 0.0,
+                    "recall": 0.0,
+                    "required_snippet_recall": 0
+                  },
+                  "pages": 4
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "boilerplate_leak": 8,
+                  "code_edit": 4,
+                  "f1": 16,
+                  "precision": 16,
+                  "recall": 16,
+                  "required_snippet_recall": 16,
+                  "table_TEDS": 4,
+                  "table_edit": 4
+                },
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.0,
+                  "precision": 0.0,
+                  "recall": 0.0,
+                  "required_snippet_recall": 0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0
+                },
+                "pages": 16
+              }
+            },
+            "verdicts": {
+              "held-out": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              },
+              "tuning": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              }
+            }
+          },
+          "trafilatura": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 22,
+                "p95": 419,
+                "total": 3786
+              },
+              "pages": 40,
+              "peak_rss_bytes": 77840384,
+              "time_ms": {
+                "p50": 168.42425000000017,
+                "p95": 174.42274999999972
+              }
+            },
+            "page_results": {
+              "good-long-1": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-long-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": 0.0,
+                  "f1": 0.9625668449197861,
+                  "precision": 1.0,
+                  "recall": 0.9278350515463918,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "type": "good-long"
+              },
+              "good-short-1": {
+                "metrics": {
+                  "boilerplate_leak": 1,
+                  "code_edit": null,
+                  "f1": 0.8333333333333334,
+                  "precision": 0.7142857142857143,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-2": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.6956521739130435,
+                  "precision": 0.5333333333333333,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-3": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.6956521739130435,
+                  "precision": 0.5333333333333333,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "good-short-4": {
+                "metrics": {
+                  "boilerplate_leak": 0,
+                  "code_edit": null,
+                  "f1": 0.9523809523809523,
+                  "precision": 1.0,
+                  "recall": 0.9090909090909091,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "good-short"
+              },
+              "legacy-other-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-other-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-other"
+              },
+              "legacy-western-1": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-2": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-3": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              },
+              "legacy-western-4": {
+                "metrics": {
+                  "boilerplate_leak": null,
+                  "code_edit": null,
+                  "f1": 1.0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": null,
+                  "table_edit": null
+                },
+                "type": "legacy-western"
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "good-long": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "code_edit": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4,
+                    "table_TEDS": 4,
+                    "table_edit": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0,
+                    "code_edit": 0.0,
+                    "f1": 0.9625668449197861,
+                    "precision": 1.0,
+                    "recall": 0.9278350515463918,
+                    "required_snippet_recall": 1,
+                    "table_TEDS": 1.0,
+                    "table_edit": 1.0
+                  },
+                  "pages": 4
+                },
+                "good-short": {
+                  "metric_pages": {
+                    "boilerplate_leak": 4,
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "boilerplate_leak": 0.25,
+                    "f1": 0.7942546583850931,
+                    "precision": 0.6952380952380952,
+                    "recall": 0.9772727272727273,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-other": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 1.0,
+                    "precision": 1.0,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                },
+                "legacy-western": {
+                  "metric_pages": {
+                    "f1": 4,
+                    "precision": 4,
+                    "recall": 4,
+                    "required_snippet_recall": 4
+                  },
+                  "metrics": {
+                    "f1": 1.0,
+                    "precision": 1.0,
+                    "recall": 1.0,
+                    "required_snippet_recall": 1
+                  },
+                  "pages": 4
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "boilerplate_leak": 8,
+                  "code_edit": 4,
+                  "f1": 16,
+                  "precision": 16,
+                  "recall": 16,
+                  "required_snippet_recall": 16,
+                  "table_TEDS": 4,
+                  "table_edit": 4
+                },
+                "metrics": {
+                  "boilerplate_leak": 0.125,
+                  "code_edit": 0.0,
+                  "f1": 0.9392053758262198,
+                  "precision": 0.9238095238095239,
+                  "recall": 0.9762769447047798,
+                  "required_snippet_recall": 1,
+                  "table_TEDS": 1.0,
+                  "table_edit": 1.0
+                },
+                "pages": 16
+              }
+            },
+            "verdicts": {
+              "held-out": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              },
+              "tuning": {
+                "confusion": {
+                  "blocked": {
+                    "unreported": 2
+                  },
+                  "consent-wall": {
+                    "unreported": 2
+                  },
+                  "login-wall": {
+                    "unreported": 2
+                  },
+                  "needs-js": {
+                    "unreported": 4
+                  },
+                  "not-found": {
+                    "unreported": 2
+                  },
+                  "ok": {
+                    "unreported": 8
+                  }
+                },
+                "false_alarms": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 8,
+                  "rate": null,
+                  "reported": 0
+                },
+                "pages": 20,
+                "reported": 0,
+                "silent_failures": {
+                  "count": 0,
+                  "ids": [],
+                  "of": 12,
+                  "rate": null,
+                  "reported": 0
+                },
+                "wrong_verdicts": {}
+              }
+            }
+          }
+        },
+        "source": {
+          "sha256": "8e4d29145595071736ac59a368a71e3321d684317252a6c198e9a82e6732d188"
+        }
+      },
+      "webmainbench": {
+        "results": {
+          "all-text": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 1899,
+                "p95": 21895,
+                "total": 2936030
+              },
+              "pages": 545,
+              "peak_rss_bytes": 27213824,
+              "time_ms": {
+                "p50": 33.137417000034475,
+                "p95": 46.68816699995659
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "unlabelled": {
+                  "metric_pages": {
+                    "code_edit": 88,
+                    "formula_edit": 295,
+                    "table_TEDS": 82,
+                    "table_edit": 82,
+                    "text_edit": 545
+                  },
+                  "metrics": {
+                    "code_edit": 0.0064561308929861096,
+                    "formula_edit": 0.2829022537329224,
+                    "table_TEDS": 0.0,
+                    "table_edit": 0.0,
+                    "text_edit": 0.6125311545704735
+                  },
+                  "pages": 545
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "code_edit": 88,
+                  "formula_edit": 295,
+                  "table_TEDS": 82,
+                  "table_edit": 82,
+                  "text_edit": 545
+                },
+                "metrics": {
+                  "code_edit": 0.0064561308929861096,
+                  "formula_edit": 0.2829022537329224,
+                  "overall": 0.18037790783927637,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0,
+                  "text_edit": 0.6125311545704735
+                },
+                "pages": 545
+              }
+            },
+            "verdicts": {}
+          },
+          "blood": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 2189,
+                "p95": 21988,
+                "total": 3339732
+              },
+              "pages": 545,
+              "peak_rss_bytes": 47546368,
+              "time_ms": {
+                "p50": 9.956124999973781,
+                "p95": 10.702458000025672
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "unlabelled": {
+                  "metric_pages": {
+                    "code_edit": 209,
+                    "formula_edit": 282,
+                    "table_TEDS": 135,
+                    "table_edit": 135,
+                    "text_edit": 545
+                  },
+                  "metrics": {
+                    "code_edit": 0.3365363114958192,
+                    "formula_edit": 0.308318417799153,
+                    "table_TEDS": 0.2511128970406116,
+                    "table_edit": 0.2774810131103249,
+                    "text_edit": 0.5617652052917996
+                  },
+                  "pages": 545
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "code_edit": 209,
+                  "formula_edit": 282,
+                  "table_TEDS": 135,
+                  "table_edit": 135,
+                  "text_edit": 545
+                },
+                "metrics": {
+                  "code_edit": 0.3365363114958192,
+                  "formula_edit": 0.308318417799153,
+                  "overall": 0.34704276894754166,
+                  "table_TEDS": 0.2511128970406116,
+                  "table_edit": 0.2774810131103249,
+                  "text_edit": 0.5617652052917996
+                },
+                "pages": 545
+              }
+            },
+            "verdicts": {}
+          },
+          "empty": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 0,
+                "p95": 0,
+                "total": 0
+              },
+              "pages": 545,
+              "peak_rss_bytes": 16171008,
+              "time_ms": {
+                "p50": 27.30220799998051,
+                "p95": 40.09212500000103
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "unlabelled": {
+                  "metric_pages": {
+                    "code_edit": 88,
+                    "formula_edit": 119,
+                    "table_TEDS": 80,
+                    "table_edit": 80,
+                    "text_edit": 545
+                  },
+                  "metrics": {
+                    "code_edit": 0.0,
+                    "formula_edit": 0.0,
+                    "table_TEDS": 0.0,
+                    "table_edit": 0.0,
+                    "text_edit": 0.0
+                  },
+                  "pages": 545
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "code_edit": 88,
+                  "formula_edit": 119,
+                  "table_TEDS": 80,
+                  "table_edit": 80,
+                  "text_edit": 545
+                },
+                "metrics": {
+                  "code_edit": 0.0,
+                  "formula_edit": 0.0,
+                  "overall": 0.0,
+                  "table_TEDS": 0.0,
+                  "table_edit": 0.0,
+                  "text_edit": 0.0
+                },
+                "pages": 545
+              }
+            },
+            "verdicts": {}
+          },
+          "trafilatura": {
+            "command_failures": {},
+            "cost": {
+              "output_tokens_est": {
+                "p50": 887,
+                "p95": 18488,
+                "total": 1928600
+              },
+              "pages": 545,
+              "peak_rss_bytes": 254164992,
+              "time_ms": {
+                "p50": 116.38016599999901,
+                "p95": 196.37633299998924
+              }
+            },
+            "quality": {
+              "by_page_type": {
+                "unlabelled": {
+                  "metric_pages": {
+                    "code_edit": 88,
+                    "formula_edit": 264,
+                    "table_TEDS": 89,
+                    "table_edit": 89,
+                    "text_edit": 545
+                  },
+                  "metrics": {
+                    "code_edit": 0.12731774294495232,
+                    "formula_edit": 0.28180007468989915,
+                    "table_TEDS": 0.14103273155119825,
+                    "table_edit": 0.16063379198425395,
+                    "text_edit": 0.717823334059506
+                  },
+                  "pages": 545
+                }
+              },
+              "overall": {
+                "metric_pages": {
+                  "code_edit": 88,
+                  "formula_edit": 264,
+                  "table_TEDS": 89,
+                  "table_edit": 89,
+                  "text_edit": 545
+                },
+                "metrics": {
+                  "code_edit": 0.12731774294495232,
+                  "formula_edit": 0.28180007468989915,
+                  "overall": 0.285721535045962,
+                  "table_TEDS": 0.14103273155119825,
+                  "table_edit": 0.16063379198425395,
+                  "text_edit": 0.717823334059506
+                },
+                "pages": 545
+              }
+            },
+            "verdicts": {}
+          }
+        },
+        "source": {
+          "filename": "WebMainBench_545.jsonl",
+          "license": "Apache-2.0",
+          "method_revision": "ed2e22efc222d9e3f4f7a1af943d1020a61edce7",
+          "revision": "5da0972e9b58d0c7891ae75053ced97c268f52e3",
+          "sha256": "0efaa4b49a45e320a27fe6e5a0b6aad5b57259fc3321ac3448519cacc74c537e",
+          "source": "https://huggingface.co/datasets/opendatalab/WebMainBench"
+        }
+      }
+    },
+    "mode": "full",
+    "runner": {
+      "architecture": "arm64",
+      "python": "3.9.6",
+      "system": "Darwin",
+      "timeout_seconds": 30
+    },
+    "schema_version": 1,
+    "tools": {
+      "all-text": {
+        "command": [
+          "/usr/bin/python3",
+          "eval/adapters/control.py",
+          "all-text"
+        ],
+        "version": "synthetic-v1"
+      },
+      "blood": {
+        "command": [
+          "/tmp/u1-engine-a5e2960/src/blood_scraper",
+          "extract-stdin"
+        ],
+        "version": "a5e2960"
+      },
+      "empty": {
+        "command": [
+          "/usr/bin/python3",
+          "eval/adapters/control.py",
+          "empty"
+        ],
+        "version": "synthetic-v1"
+      },
+      "trafilatura": {
+        "command": [
+          "/tmp/u1-trafilatura/bin/python",
+          "eval/adapters/trafilatura_stdin.py"
+        ],
+        "version": "2.0.0"
+      }
+    },
+    "unavailable_datasets": {}
+  },
+  "webmainbench_largest_blood_text_edit_losses": [
+    {
+      "blood_text_edit": 0.0017056676042851437,
+      "cause": "Retained a short site header and omitted the selected forum story.",
+      "id": "34eb4e00-eadd-4af9-b8ff-a5a14263f9cf",
+      "trafilatura_text_edit": 0.9611885810042492
+    },
+    {
+      "blood_text_edit": 0.00023245002324501218,
+      "cause": "Returned empty output despite annotated paragraphs in the main article.",
+      "id": "daca21bf-31c4-49c3-92b6-dd1357a26aa8",
+      "trafilatura_text_edit": 0.9325714285714286
+    },
+    {
+      "blood_text_edit": 0.03534569051810432,
+      "cause": "Retained the exam question amid sign-in UI and 316 Markdown links.",
+      "id": "04b9c93b-3825-4e25-ad4c-a40ec4b98ed1",
+      "trafilatura_text_edit": 0.9359095193213949
+    },
+    {
+      "blood_text_edit": 0.006495849873691784,
+      "cause": "Omitted the selected poem and commentary while retaining the poetry catalog and site links.",
+      "id": "b04babc4-dc06-4a51-824c-2070e3bf51c2",
+      "trafilatura_text_edit": 0.8962061560486757
+    },
+    {
+      "blood_text_edit": 0.0040594600180092755,
+      "cause": "Retained a spam block of over 134,000 characters alongside the short forecast.",
+      "id": "96831dbb-7d47-4732-8b69-6b6f99846987",
+      "trafilatura_text_edit": 0.8854545454545455
+    },
+    {
+      "blood_text_edit": 0.0947086511929881,
+      "cause": "Retained the weather report along with global forecast navigation and linked headlines.",
+      "id": "1bc6f63c-a52c-4de8-b053-a94fd0f669b7",
+      "trafilatura_text_edit": 0.9725792630676949
+    },
+    {
+      "blood_text_edit": 0.044658842251840025,
+      "cause": "Duplicated the agricultural news headline and retained 205 links around the short article.",
+      "id": "650d4f85-2dbb-44a8-822c-bf50bcea9e19",
+      "trafilatura_text_edit": 0.9222222222222223
+    },
+    {
+      "blood_text_edit": 0.1087634570882382,
+      "cause": "Retained the tutorial directory and sidebar links along with the Python documentation.",
+      "id": "686205e4-4549-42ce-bf42-f285f941c868",
+      "trafilatura_text_edit": 0.9842738205365402
+    },
+    {
+      "blood_text_edit": 0.07902084884586746,
+      "cause": "Duplicated the sports headline and retained article-external portal links and interface text.",
+      "id": "99037df0-9fed-445c-83bc-3ca39a15b038",
+      "trafilatura_text_edit": 0.9380841121495327
+    },
+    {
+      "blood_text_edit": 0.05506955399397673,
+      "cause": "Duplicated the wildlife headline and retained accessibility UI and 130 links.",
+      "id": "0b7ac530-19ea-4a14-a8bd-adb9cd646351",
+      "trafilatura_text_edit": 0.9114583333333334
+    }
+  ]
+}
