@@ -183,3 +183,26 @@ test "quote, headings and code stay separate even in malformed containers" {
     assert d.blocks[3].markdown == "> three"
     assert d.blocks[4].trail == "Top"
 }
+
+test "layout hints do not discard the only substantial prose" {
+    let article = std.text.repeat("A full sentence with some detail and a second clause, to establish what the article covers. ", 4)
+    let d = fixture("<body class=sidebar><div id=menu><h1>Topic</h1><p>$article</p></div></body>")?
+    assert d.markdown().contains(article.trim())
+    assert d.blocks[1].trail == "Topic"
+}
+
+test "main is a hint and a narrow winning article widens to include its siblings" {
+    let prose = std.text.repeat("A paragraph with supporting evidence and enough context to matter. ", 4)
+    let d = fixture("<body><main>short</main><div><article>$prose</article><section>Further details. $prose</section></div></body>")?
+    assert d.markdown().contains("Further details.")
+    assert d.markdown().contains(prose.trim())
+}
+
+test "prose beats a larger link farm but menu URLs remain discoverable" {
+    let links = std.text.repeat("<a href='/item'>Headline in the directory</a>", 30)
+    let d = fixture("<body><div>$links</div><h1>Heading</h1><div><p>First line. There is quite a bit of prose to read.</p><p>Second line. More detail about the same subject.</p></div></body>")?
+    assert d.links.len() == 30
+    assert d.links[0].block.is_none()
+    assert d.markdown().starts_with("# Heading")
+    assert d.markdown().contains("Second line")
+}
