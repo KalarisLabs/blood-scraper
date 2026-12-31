@@ -144,9 +144,11 @@ test "the cleanup helpers never search for processes" {
 
 priv fn exists(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.lstat(path)).is_ok() }
 
-/// Run the janitor on `base` until it has made the directory `name`.
-priv fn janitor_in(base: str, name: str) -> std.sys.IoChild needs { std.sys.Process } fails { Failure } {
-    let janitor = start_helper(JANITOR_SH, [base.clone(), name.clone(), "secret", MARKER])?
+priv fn profile_in(base: str, name: str) -> Profile { Profile { base: base.clone(), name: name.clone(), secret: "secret" } }
+
+/// Run a janitor until it has made its directory.
+priv fn janitor_for(profile: Profile) -> std.sys.IoChild needs { std.sys.Process } fails { Failure } {
+    let janitor = start_janitor(profile, "make")?
     let hello = std.bytes.Bytes.new()
     let _ = try janitor.read_stdout_within(mut hello, 5_000_000_000)
     janitor
@@ -163,9 +165,9 @@ test "the janitor deletes its own directory and nothing beside it, whatever the 
             let keep = std.path.join(std.path.join(temp.path(), "$i"), "a/keep")
             std.sys.Fs.make_dir_all(std.path.join(base, "other"))?
             std.sys.Fs.make_dir_all(keep)?
-            let janitor = janitor_in(base, "mine")?
+            let janitor = janitor_for(profile_in(base, "mine"))?
             let made = exists(std.path.join(base, "mine"))
-            finish_janitor(move janitor, Profile { path: std.path.join(base, "mine"), secret: "secret" })
+            finish_janitor(move janitor, profile_in(base, "mine"))
             assert made
             assert !exists(std.path.join(base, "mine"))
             assert exists(std.path.join(base, "other"))
@@ -181,23 +183,36 @@ test "the janitor leaves a directory alone when it cannot prove that it made it"
         // It was there before.
         let old = std.path.join(temp.path(), "old")
         std.sys.Fs.make_dir_all(old)?
-        finish_janitor(janitor_in(temp.path(), "old")?, Profile { path: old.clone(), secret: "secret" })
+        finish_janitor(janitor_for(profile_in(temp.path(), "old"))?, profile_in(temp.path(), "old"))
         assert exists(old)
         // The marker no longer holds the secret.
         let mine = std.path.join(temp.path(), "mine")
-        let janitor = janitor_in(temp.path(), "mine")?
+        let janitor = janitor_for(profile_in(temp.path(), "mine"))?
         let wrote = (try std.sys.write_text(std.path.join(mine, MARKER), "someone else\n")).is_ok()
-        finish_janitor(move janitor, Profile { path: mine.clone(), secret: "secret" })
+        finish_janitor(move janitor, profile_in(temp.path(), "mine"))
         assert wrote && exists(mine)
     }
 }
 
+test "a killed janitor is replaced, under the same rules" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("blood-scraper-test-")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let janitor = janitor_for(profile_in(temp.path(), "mine"))?
+        janitor.abort()
+        let left = exists(std.path.join(temp.path(), "mine"))
+        finish_janitor(start_janitor(profile_in(temp.path(), "mine"), "make")?, profile_in(temp.path(), "mine"))
+        assert left && !exists(std.path.join(temp.path(), "mine"))
+    }
+}
+
+/// The program finds the profile through the variables for temporary files, as Chrome does.
 test "the launcher starts nothing before it is told to, and takes everything with it" {
     provide { std.sys.Host } {
         let temp = std.test.TempDir.with_prefix("blood-scraper-test-")?
         defer std.test.TempDir.close_quiet(move temp)
         let file = std.path.join(temp.path(), "started")
-        let command: Vec<str> = ["/bin/sh", "-c", "while :; do echo x >> \"$1\"; sleep 0.01; done", "x", file.clone()]
+        let command: Vec<str> = [temp.path(), "/bin/sh", "-c", "while :; do echo x >> \"$$TMPDIR/$$MAC_CHROMIUM_TMPDIR/started\"; sleep 0.01; done"]
         finish_launcher(start_helper(LAUNCHER_SH, command)?)
         assert !exists(file)
 

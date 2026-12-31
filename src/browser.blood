@@ -60,8 +60,19 @@ priv fn read_js() -> str {
 /// The launcher leads its own process group and starts the browser inside it, but only after "go". We send
 /// that once the janitor knows the group, so no browser can exist that would be missed. It signals only the
 /// group numbered `$$`: that number is its own while it lives, and nobody can reuse it while a member lives.
+///
+/// Chrome leaves temporary files behind when it is killed, so they must land in the profile. The path is
+/// relative because Chrome puts a socket there, and a socket's path may have only about 100 bytes.
 priv const LAUNCHER_SH: str = r#"
 trap 'kill -s KILL -- "-$$"' HUP INT TERM
+profile=$1
+shift
+case $1 in
+  /*) ;;
+  */*) program=$PWD/$1; shift; set -- "$program" "$@" ;;
+esac
+cd -P -- "$profile" || exit 1
+export MAC_CHROMIUM_TMPDIR=. TMPDIR=.
 read -r word
 [ "$word" = go ] || exit 0
 { "$@"; kill -s KILL -- "-$$"; } </dev/null >/dev/null 2>&1 &
@@ -78,9 +89,11 @@ PATH=/usr/bin:/bin
 trap '' HUP INT TERM PIPE
 umask 077
 cd -P -- "$1" || exit 1
-mkdir -m 700 -- "$2" || exit 1
-printf '%s\n' "$3" >"$2/$4" || { rmdir -- "$2"; exit 1; }
-echo ready
+if [ "$5" = make ]; then
+  mkdir -m 700 -- "$2" || exit 1
+  printf '%s\n' "$3" >"$2/$4" || { rmdir -- "$2"; exit 1; }
+  echo ready
+fi
 IFS= read -r group
 IFS= read -r word
 n=0
@@ -100,9 +113,10 @@ done
 
 priv const MARKER: str = "blood-scraper-owner"
 
-/// A profile directory that this capture made.
+/// A profile directory for one capture, made by its janitor.
 priv struct Profile {
-    path: str
+    base: str
+    name: str
     /// Written in the marker file. Only a directory that holds it may be deleted.
     secret: str
 }
@@ -266,20 +280,20 @@ priv fn capture_page(url: str, setup: Setup, test_port: Option<u64>) -> Capture
 
     // Absolute and free of links, because the helpers and the browser must agree on it.
     let base = std.sys.Fs.resolve(setup.dir) catch { std.sys.IoError { .. } => fail Failure { fault: .Browser, detail: "the scratch directory does not exist" } }
-    let name = "blood-scraper-profile-${random_hex()?}"
-    let profile = Profile { path: std.path.join(base, name), secret: random_hex()? }
-    let janitor = start_helper(JANITOR_SH, [base, name, profile.secret.clone(), MARKER])?
+    let profile = Profile { base: base, name: "blood-scraper-profile-${random_hex()?}", secret: random_hex()? }
+    let path = std.path.join(profile.base, profile.name)
+    let janitor = start_janitor(profile, "make")?
     defer finish_janitor(move janitor, profile)
     let hello = std.bytes.Bytes.new()
     let made = (try janitor.read_stdout_within(mut hello, 5_000_000_000)).is_ok() && hello.len() > 0
     if !made { fail Failure { fault: .Browser, detail: "cannot create a browser profile" } }
     try {
-        std.sys.Fs.make_dir_all(std.path.join(profile.path, "Default"))?
-        std.sys.write_text(std.path.join(profile.path, "Default/Preferences"), PREFERENCES)?
+        std.sys.Fs.make_dir_all(std.path.join(path, "Default"))?
+        std.sys.write_text(std.path.join(path, "Default/Preferences"), PREFERENCES)?
     } catch { std.sys.IoError { .. } => fail Failure { fault: .Browser, detail: "cannot write the browser profile" } }
 
-    let command: Vec<str> = [browser.clone()]
-    command.append_move(browser_args(profile.path, test_port))
+    let command: Vec<str> = [path.clone(), browser.clone()]
+    command.append_move(browser_args(path, test_port))
     let launcher = start_helper(LAUNCHER_SH, command)?
     defer finish_launcher(move launcher)
     // The order matters: the janitor must know the group before a browser can exist.
@@ -289,8 +303,8 @@ priv fn capture_page(url: str, setup: Setup, test_port: Option<u64>) -> Capture
     } catch { std.sys.IoError { .. } => fail Failure { fault: .Browser, detail: "a cleanup helper stopped" } }
 
     let ready = std.sys.Clock.now() + BROWSER_START_NS
-    let (port, path) = wait_for_port(profile.path, mut launcher, ready)?
-    let cdp = Cdp.connect(port, path, ready) catch { e => fail cdp_failure(e) }
+    let (port, socket) = wait_for_port(path, mut launcher, ready)?
+    let cdp = Cdp.connect(port, socket, ready) catch { e => fail cdp_failure(e) }
     defer Cdp.close(move cdp)
     drive(mut cdp, url, test_port, ready)?
 }
@@ -325,22 +339,22 @@ priv fn finish_launcher(move launcher: std.sys.IoChild) needs { std.sys.Process 
     launcher.abort()
 }
 
+/// `task` is "make" for a janitor that makes the directory first, or "clean" for one that only cleans up.
+priv fn start_janitor(profile: Profile, task: str) -> std.sys.IoChild needs { std.sys.Process } fails { Failure } {
+    start_helper(JANITOR_SH, [profile.base.clone(), profile.name.clone(), profile.secret.clone(), MARKER, task.clone()])?
+}
+
 priv fn finish_janitor(move janitor: std.sys.IoChild, profile: Profile) needs { std.sys.Process, std.sys.Fs } {
+    end_janitor(move janitor)
+    if (try std.sys.Fs.lstat(std.path.join(profile.base, profile.name))).is_err() { return }
+    // The janitor was killed, or the directory is not ours. A second one finds out by the same rules.
+    end_janitor(start_janitor(profile, "clean") catch { Failure { .. } => return })
+}
+
+priv fn end_janitor(move janitor: std.sys.IoChild) needs { std.sys.Process } {
     janitor.close_stdin()
     let _ = has_ended(mut janitor, 12_000_000_000)
     janitor.abort()
-    // Normally gone already. If the janitor was killed, its work is ours now, under the same rule.
-    for _ in 0..5 {
-        if !is_own_profile(profile) || (try std.sys.Fs.remove_tree(profile.path)).is_ok() { return }
-    }
-}
-
-/// Whether the directory is still the one we made: a real directory whose marker file holds our secret.
-priv fn is_own_profile(profile: Profile) -> bool needs { std.sys.Fs } {
-    let marker = std.path.join(profile.path, MARKER)
-    try {
-        std.sys.Fs.lstat(profile.path)?.kind is .Dir && std.sys.Fs.lstat(marker)?.kind is .File && std.sys.Fs.read_text(marker)?.trim() == profile.secret
-    } catch { std.sys.IoError { .. } | std.Malformed { .. } => false }
 }
 
 /// The browser writes its port and socket path to a file in the profile once it listens.
