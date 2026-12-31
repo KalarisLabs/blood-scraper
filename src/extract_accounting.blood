@@ -1,0 +1,92 @@
+/// Audit the result against a fresh parse, independently of selection and rendering.
+namespace blood_scraper
+
+priv fn parse_capture(body: [u8], mut bad_encoding: bool) -> dom.Tree fails { dom.ParseError } {
+    let options = dom.ParseOptions { max_depth: 512 }
+    dom.parse(body, options) catch {
+        dom.ParseError.InvalidUtf8 { .. } => {
+            let head = std.text.ascii_lower_str(std.text.from_utf8_lossy(body[0..std.num.min(body.len(), 2_048)]))
+            let latin = head.contains("8859-1") || head.contains("windows-1252")
+            bad_encoding = !latin
+            let text = if latin { std.text.from_windows_1252(body) } else { std.text.from_utf8_lossy(body) }
+            dom.parse(std.bytes.of_str(text), options)?
+        },
+        e => fail e,
+    }
+}
+
+priv fn valid_data(s: str) -> bool {
+    let bytes = std.bytes.of_str(s)
+    let cursor = std.json.Cursor.new(bytes)
+    cursor.skip_value() catch { std.json.Bad { .. } => return false }
+    cursor.at_end()
+}
+
+@derive(Copy, Eq, Ord)
+priv struct Span {
+    node: u64
+    start: u64
+    end: u64
+}
+
+priv fn claim(nodes: [dom.Node], origin: Origin, mut spans: Vec<Span>, mut errors: Vec<str>) {
+    match origin {
+        .Text { node, start, end } => {
+            if node >= nodes.len() || start >= end || end > nodes[node].text.len()
+                || !nodes[node].text.is_char_boundary(start) || !nodes[node].text.is_char_boundary(end) {
+                errors.push("invalid text range at node $node: $start..$end")
+                return
+            }
+            spans.push(Span { node, start, end })
+        },
+        .Json { node, pointer } => {
+            // Extraction emits one whole JSON value. Only the root pointer owns
+            // all the source bytes, including punctuation between values.
+            if node >= nodes.len() || nodes[node].tag != "script" || !pointer.is_empty() || !valid_data(nodes[node].text) {
+                errors.push("invalid JSON origin at node $node")
+                return
+            }
+            spans.push(Span { node, start: 0, end: nodes[node].text.len() })
+        },
+    }
+}
+
+priv fn missing(text: str, node: u64, start: u64, end: u64, mut errors: Vec<str>) {
+    let i = start
+    while i < end {
+        let d = std.text.decode_char(text, i)
+        if !std.text.is_whitespace(d.c) {
+            errors.push("uncovered text at node $node: $start..$end")
+            return
+        }
+        i += d.len
+    }
+}
+
+/// Report invalid origins, overlaps and uncovered non-whitespace runs. Includes
+/// raw text and RCDATA that this parser stores directly on element nodes.
+pub fn accounting_gaps(body: [u8], doc: Document) -> Vec<str> fails { dom.ParseError } {
+    let bad_encoding = false
+    let tree = parse_capture(body, mut bad_encoding)?
+    let nodes = tree.nodes()
+    let spans: Vec<Span> = []
+    let errors: Vec<str> = []
+    for b in doc.blocks {
+        for o in b.origins { claim(nodes, o, mut spans, mut errors) }
+    }
+    for d in doc.dropped { claim(nodes, d.origin, mut spans, mut errors) }
+    spans.sort()
+    let pos: u64 = 0
+    for id in 0..nodes.len() {
+        let cursor: u64 = 0
+        while pos < spans.len() && spans[pos].node == id {
+            let span = spans[pos]
+            if span.start < cursor { errors.push("overlap at node $id byte ${span.start}") }
+            missing(nodes[id].text, id, cursor, span.start, mut errors)
+            cursor = std.num.max(cursor, span.end)
+            pos += 1
+        }
+        missing(nodes[id].text, id, cursor, nodes[id].text.len(), mut errors)
+    }
+    errors
+}
