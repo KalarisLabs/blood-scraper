@@ -1,0 +1,566 @@
+/// Load a page in an installed Chromium browser over the DevTools protocol, without letting the page
+/// reach this machine or its private network.
+///
+/// Four layers keep a page on the public internet. Each covers something that the others miss:
+///
+/// 1. Every request of every frame and worker is paused before it is sent. We refuse schemes other than
+///    http(s), private addresses, and names that resolve to one. This sees each redirect as well.
+/// 2. The browser's own resolver refuses private IP literals. This covers paths that never pause, such
+///    as preconnects, WebSocket and WebTransport.
+/// 3. WebSocket goes to a proxy that does not exist, preconnects and QUIC are off, and WebRTC is off.
+///    Pausing cannot see any of these, so a name that points at a private address would get through.
+/// 4. The browser reports the address that answered. A private one ends the capture, and we return nothing.
+///
+/// What remains: we look a name up, then the browser looks it up again. A server that changes its DNS
+/// answer in between (DNS rebinding) can make the browser send a request to a private address. Layer 4
+/// notices when it answers, so its content never reaches the caller, but the request was sent. Closing
+/// this needs a filtering proxy that connects to the address it checked.
+///
+/// Name lookups use the system resolver, which takes no deadline. One dead name server can therefore hold a
+/// capture past its limit by one lookup.
+///
+/// A page that is still loading at the limit is returned as it stands. [[Capture]] has no field to say so.
+///
+/// A proxy that is configured on this machine is not used, because behind one we could not check addresses.
+namespace blood_scraper
+
+/// From starting the browser to a usable connection.
+pub const BROWSER_START_NS: u64 = 10_000_000_000
+/// From navigation to the moment we take whatever is there.
+pub const PAGE_LIMIT_NS: u64 = 15_000_000_000
+/// How long network and DOM must both be still.
+pub const QUIET_MS: u64 = 400
+/// After this long, one still source is enough: some pages poll or animate for ever.
+pub const RESTLESS_MS: u64 = 4_000
+/// Distinct names looked up for one page. More are refused, so a page cannot keep us resolving.
+pub const MAX_HOSTS: u64 = 200
+
+priv const CAPTURE_GRACE_NS: u64 = 5_000_000_000
+priv const POLL_NS: u64 = 50_000_000
+
+/// The one name that tests may map to a server on this machine. `.test` is reserved and never resolves.
+priv const TEST_HOST: str = "page.blood-scraper.test"
+
+/// Our JavaScript runs in a separate world, which the page can neither see nor change.
+priv const WORLD: str = "blood-scraper"
+priv const WATCH_JS: str = "globalThis.last=performance.now();new MutationObserver(()=>{globalThis.last=performance.now()}).observe(document,{subtree:true,childList:true,characterData:true})"
+priv const POLL_JS: str = "({ready:document.readyState==='complete',still:Math.floor(performance.now()-globalThis.last)})"
+/// TURN over TCP ignores the resolver rules for names, so pages get no WebRTC at all.
+priv const NO_RTC_JS: str = "for(const k of ['RTCPeerConnection','webkitRTCPeerConnection'])delete globalThis[k]"
+
+/// Reads the page. Text documents have no markup of their own, so we return their text.
+priv fn read_js() -> str {
+    "(()=>{const t=document.contentType,e=document.documentElement,b=document.body;const plain=/^text\\/(?!html|xml)|json|javascript/.test(t);let s=plain?(document.querySelector('pre')||b||e).textContent:(document.doctype?'<!DOCTYPE html>':'')+(e?e.outerHTML:'');const big=s.length>$MAX_BODY_BYTES;if(big)s='';else if(s.toWellFormed)s=s.toWellFormed();return{url:location.href,plain,big,empty:!big&&!(b?b.childElementCount||b.textContent.trim():s),text:s}})()"
+}
+
+/// Runs beside the browser and outlives us. When our end of the pipe closes, for any reason including
+/// SIGKILL, it kills the browser's process group and deletes the profile. The directory arrives on
+/// stdin, so that the helper's own command line does not match the pattern that it kills by.
+priv const JANITOR_SH: str = r#"
+trap '' HUP INT TERM
+IFS= read -r dir || exit 0
+read -r group
+read -r word
+if [ "$word" != done ]; then
+  if [ -n "$group" ]; then kill -KILL -- "-$group"; else pkill -KILL -f -- "--user-data-dir=$dir"; fi
+fi
+n=0
+while [ -e "$dir" ] && [ "$n" -lt 50 ]; do
+  rm -rf -- "$dir" || sleep 0.1
+  n=$((n + 1))
+done
+"#
+
+/// What to do with a request before it leaves the browser.
+@derive(Eq, Show)
+priv enum Gate {
+    Allow
+    /// Not needed to read the page.
+    Skip
+    Refuse { why: str }
+    /// Allowed only if every address of this name is public.
+    Lookup { host: str }
+}
+
+/// Everything we learn about the page while it loads.
+priv struct Tab {
+    session: str
+    frame: str
+    test_port: Option<u64>
+    /// Names already looked up. An empty reason means that the name is fine.
+    hosts: Map<str, str> = Map.new()
+    /// Requests under way, with the session that owns each.
+    inflight: Map<str, str> = Map.new()
+    /// When a request last started or ended.
+    network_at: u64
+    /// The isolated world of the current document, or 0 between documents.
+    world: u64 = 0
+    status: u64 = 0
+    content_type: str = ""
+    challenged: bool = false
+    /// Why the browser could not load the latest main document.
+    net_error: str = ""
+    /// Why we refused the latest main document.
+    refused: Option<Failure> = .None
+    /// Set when the capture must end without a page.
+    stop: Option<Failure> = .None
+}
+
+/// Judge a request by its URL alone. Chromium has already normalised the URL.
+priv fn gate(url: str, kind: str, test_port: Option<u64>) -> Gate {
+    if kind == "Image" || kind == "Media" || kind == "Font" { return .Skip }
+    // These carry their own bytes and open no connection.
+    if url.starts_with("data:") || url.starts_with("blob:") { return .Allow }
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return .Refuse { why: "the URL is malformed" } }
+    if u.scheme != "http" && u.scheme != "https" { return .Refuse { why: "the scheme ${u.scheme} is not http or https" } }
+    if kind == "Other" && (u.path.ends_with(".ico") || u.path.ends_with(".png") || u.path.ends_with(".svg")) { return .Skip }
+    let host = std.text.ascii_lower_str(u.host)
+    if host.is_empty() { return .Refuse { why: "the URL has no host" } }
+    if is_address_host(host) {
+        return if is_public_address(host) { .Allow } else { .Refuse { why: "$host is not a public address" } }
+    }
+    if test_port is .Some(_) && host == TEST_HOST { return .Allow }
+    if host == "localhost" || host.ends_with(".localhost") || host == "localhost." { return .Refuse { why: "$host is this machine" } }
+    .Lookup { host: host }
+}
+
+/// Why `addrs` may not be reached, or an empty string.
+priv fn closed_reason(host: str, addrs: Vec<str>) -> str {
+    if addrs.is_empty() { return "$host has no address" }
+    for a in addrs {
+        if !is_public_address(a) { return "$host points to $a, which is not a public address" }
+    }
+    ""
+}
+
+/// Whether a page has stopped changing. `ready_ms` counts from the first moment it was complete.
+priv fn is_settled(inflight: u64, network_ms: u64, dom_ms: u64, ready_ms: u64) -> bool {
+    let network = inflight == 0 && network_ms >= QUIET_MS
+    let dom = dom_ms >= QUIET_MS
+    if ready_ms < RESTLESS_MS { return network && dom && ready_ms >= QUIET_MS }
+    network || dom
+}
+
+/// Turn a Chromium network error such as `net::ERR_NAME_NOT_RESOLVED` into a fault.
+priv fn net_fault(error: str) -> Fault {
+    if error.contains("ERR_CERT") { return .Certificate }
+    if error.contains("ERR_NAME_") { return .Dns }
+    if error.contains("TIMED_OUT") { return .Timeout }
+    if error.contains("ERR_BLOCKED") || error.contains("ERR_UNSAFE_") || error.contains("ERR_DISALLOWED") { return .Refused }
+    .Connect
+}
+
+priv fn cdp_failure(e: CdpError) -> Failure {
+    match e {
+        .Closed => Failure { fault: .Browser, detail: "the browser stopped" },
+        .Timeout => Failure { fault: .Timeout, detail: "the browser took too long" },
+        .Protocol { detail } => Failure { fault: .Browser, detail: "unexpected message from the browser: $detail" },
+        .Remote { message } => Failure { fault: .Browser, detail: "the browser refused $message" },
+    }
+}
+
+/// The Chromium command line. `test_port` is `.None` except in tests; see [[capture_page]].
+priv fn browser_args(profile: str, test_port: Option<u64>) -> Vec<str> {
+    // The first matching rule wins. The names under `.invalid` must never reach a real resolver.
+    let rules: Vec<str> = ["MAP *.invalid ~NOTFOUND"]
+    if test_port is .Some(p) { rules.push("MAP $TEST_HOST 127.0.0.1:$p") }
+    for p in closed_host_patterns() { rules.push("MAP $p ~NOTFOUND") }
+    // Every IPv6 literal except the global range, which starts with 2 or 3.
+    rules.push("MAP *:*:* ~NOTFOUND, EXCLUDE 2*:*:*, EXCLUDE 3*:*:*")
+    [
+        "--headless=new",
+        "--remote-debugging-port=0",
+        "--remote-debugging-address=127.0.0.1",
+        "--user-data-dir=$profile",
+        "--host-resolver-rules=${std.text.join(rules, ", ")}",
+        // Plain requests go out directly. WebSocket falls through to a proxy that cannot exist.
+        "--proxy-server=http=direct://;https=direct://;socks=blocked.invalid:1",
+        "--proxy-bypass-list=<-loopback>",
+        "--disable-quic",
+        "--block-new-web-contents",
+        // Otherwise a killed Chrome leaves a copy of itself in the macOS temporary directory.
+        "--disable-features=MacAppCodeSignClone",
+        "--disable-gpu",
+        "--disable-extensions",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-default-apps",
+        "--disable-sync",
+        "--disable-breakpad",
+        "--disable-crash-reporter",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--no-pings",
+        "--mute-audio",
+        // Never ask for, or write to, the user's keychain.
+        "--use-mock-keychain",
+        "--password-store=basic",
+        "about:blank",
+    ]
+}
+
+/// Settings that Chromium reads from the profile only: no preconnects, no WebRTC outside a proxy, and
+/// the system's resolver, so that the browser gets its DNS answers from the same place as we do.
+priv const PREFERENCES: str = "{\"net\":{\"network_prediction_options\":2},\"webrtc\":{\"ip_handling_policy\":\"disable_non_proxied_udp\",\"multiple_routes_enabled\":false,\"nonproxied_udp_enabled\":false},\"dns_over_https\":{\"mode\":\"off\"}}"
+
+/// Load `url` in the installed browser and read the finished page.
+pub fn capture_browser(url: str, setup: Setup) -> Capture
+    needs { http.HostLookup, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls }
+    fails { Failure }
+{
+    capture_page(url, setup, .None)?
+}
+
+/// `test_port` lets a test load `http://page.blood-scraper.test/` from that port of this machine. It opens
+/// that one name and port, nothing else. It is a private argument, not a flag, a variable or a setting, and
+/// the only caller in the program passes `.None`.
+priv fn capture_page(url: str, setup: Setup, test_port: Option<u64>) -> Capture
+    needs { http.HostLookup, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls }
+    fails { Failure }
+{
+    let .Some(browser) = setup.browser else { fail Failure { fault: .Browser, detail: "no Chrome, Edge, Brave or Chromium found" } }
+    if !(url.starts_with("http://") || url.starts_with("https://")) { fail Failure { fault: .Refused, detail: "the URL is not http or https" } }
+    if gate(url, "Document", test_port) is .Refuse { why } { fail Failure { fault: .Refused, detail: why.clone() } }
+
+    let profile = std.path.join(setup.dir, "browser-profile")
+    let janitor = start_janitor(profile) catch { e => fail Failure { fault: .Browser, detail: "cannot start the cleanup helper: $e" } }
+    defer finish_janitor(move janitor, profile)
+    try {
+        std.sys.Fs.make_dir_all(std.path.join(profile, "Default"))?
+        std.sys.write_text(std.path.join(profile, "Default/Preferences"), PREFERENCES)?
+    } catch { std.sys.IoError { .. } => fail Failure { fault: .Browser, detail: "cannot create a browser profile" } }
+
+    let cmd = std.sys.command(browser)
+    for a in browser_args(profile, test_port) { std.sys.arg(mut cmd, a) }
+    let quiet = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, quiet) catch { e => fail Failure { fault: .Browser, detail: "the browser did not start: $e" } }
+    defer std.sys.IoChild.abort(move child)
+    janitor.write_all(std.bytes.of_str("${child.pid()}\n")) catch { e => fail Failure { fault: .Browser, detail: "the cleanup helper stopped: $e" } }
+
+    let ready = std.sys.Clock.now() + BROWSER_START_NS
+    let (port, path) = wait_for_port(profile, mut child, ready)?
+    let cdp = Cdp.connect(port, path, ready) catch { e => fail cdp_failure(e) }
+    defer Cdp.close(move cdp)
+    drive(mut cdp, url, test_port, ready)?
+}
+
+priv fn start_janitor(profile: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, JANITOR_SH)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    errdefer std.sys.IoChild.abort(move child)
+    child.write_all(std.bytes.of_str("$profile\n"))?
+    child
+}
+
+/// The browser is already dead and reaped here, so the helper must not signal its old process number.
+priv fn finish_janitor(move janitor: std.sys.IoChild, profile: str) needs { std.sys.Process, std.sys.Fs } {
+    let told = (try janitor.write_all(std.bytes.of_str("done\n"))).is_ok()
+    janitor.close_stdin()
+    let exited = (try janitor.wait_within(6_000_000_000)).ok() is .Some(.Some(_))
+    janitor.abort()
+    if told && exited && !(std.sys.Fs.exists(profile) ?? true) { return }
+    // The helper was killed. Its work is ours now; a dying browser can still add files, so try more than once.
+    for _ in 0..5 {
+        if (try std.sys.Fs.remove_tree(profile)).is_ok() { return }
+    }
+}
+
+/// The browser writes its port and socket path to a file in the profile once it listens.
+priv fn wait_for_port(profile: str, mut child: std.sys.IoChild, deadline: u64) -> (u64, str) needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let file = std.path.join(profile, "DevToolsActivePort")
+    while std.sys.Clock.now() < deadline {
+        if parse_port_file(std.sys.Fs.read_text(file) ?? "") is .Some(found) { return found.clone() }
+        if (try child.wait_within(10_000_000)).ok() is .Some(.Some(_)) {
+            fail Failure { fault: .Browser, detail: "the browser exited at start, perhaps because a sandbox stopped it" }
+        }
+    }
+    fail Failure { fault: .Browser, detail: "the browser did not open its control port" }
+}
+
+priv fn parse_port_file(text: str) -> Option<(u64, str)> {
+    let lines = text.lines()
+    if lines.len() < 2 || !lines[1].starts_with("/devtools/browser/") { return .None }
+    let port = std.num.parse_u64(lines[0]) ?? 0
+    if port == 0 || port > 65_535 { return .None }
+    .Some((port, lines[1].clone()))
+}
+
+/// Open a tab, load the page, wait until it settles and read it.
+priv fn drive(mut cdp: Cdp, url: str, test_port: Option<u64>, ready: u64) -> Capture
+    needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { Failure }
+{
+    try {
+        let _ = cdp.call("Browser.setDownloadBehavior", "{\"behavior\":\"deny\"}", "", ready)?
+        // On the browser itself, not the tab, so that it covers every frame and worker from the first request.
+        let _ = cdp.call("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*\"}]}", "", ready)?
+        // Shared and service workers belong to no tab, so a tab's own session would never report them.
+        let shared = "{\"autoAttach\":true,\"waitForDebuggerOnStart\":true,\"flatten\":true,\"filter\":[{\"type\":\"shared_worker\"},{\"type\":\"service_worker\"}]}"
+        let _ = cdp.call("Target.setAutoAttach", shared, "", ready)?
+        let made = cdp.call("Target.createTarget", "{\"url\":\"about:blank\"}", "", ready)?
+        let target = std.json.Cursor.new(made).field("result")?.field("targetId")?.as_str()?
+        let joined = cdp.call("Target.attachToTarget", "{\"targetId\":${std.json.encode(target)},\"flatten\":true}", "", ready)?
+        let session = std.json.Cursor.new(joined).field("result")?.field("sessionId")?.as_str()?
+        prepare_session(mut cdp, session, true, ready)?
+        let _ = cdp.call("Runtime.enable", "{}", session, ready)?
+        let watch = "{\"source\":${std.json.encode(WATCH_JS)},\"worldName\":\"$WORLD\"}"
+        let _ = cdp.call("Page.addScriptToEvaluateOnNewDocument", watch, session, ready)?
+
+        let now = std.sys.Clock.now()
+        // A tab's main frame has the same id as its target.
+        let tab = Tab { session: session.clone(), frame: target.clone(), test_port: test_port, network_at: now }
+        let nav = cdp.send("Page.navigate", "{\"url\":${std.json.encode(url)}}", session, ready)?
+        let limit = now + PAGE_LIMIT_NS
+        while true {
+            let settled = settle(mut cdp, mut tab, nav, limit)?
+            if read_page(mut cdp, mut tab, settled)? is .Some(c) { return c }
+        }
+        fail Failure { fault: .Timeout, detail: "the page did not load in time" }
+    } catch {
+        Failure { fault, detail } => fail Failure { fault: fault, detail: detail },
+        std.json.Bad { at, expected, .. } => fail Failure { fault: .Browser, detail: "unexpected message from the browser: no $expected at byte $at" },
+        e => fail cdp_failure(e),
+    }
+}
+
+/// Watch one tab, frame or worker, and everything it starts. New ones wait until they are watched too.
+priv fn prepare_session(mut cdp: Cdp, session: str, document: bool, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { CdpError }
+{
+    let _ = cdp.send("Network.enable", "{\"maxPostDataSize\":0}", session, deadline)?
+    if document {
+        let _ = cdp.send("Page.enable", "{}", session, deadline)?
+        let _ = cdp.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${std.json.encode(NO_RTC_JS)},\"runImmediately\":true}", session, deadline)?
+    }
+    let _ = cdp.send("Target.setAutoAttach", "{\"autoAttach\":true,\"waitForDebuggerOnStart\":true,\"flatten\":true}", session, deadline)?
+}
+
+/// Handle messages until the page settles (`true`) or `limit` passes (`false`).
+priv fn settle(mut cdp: Cdp, mut tab: Tab, nav: u64, limit: u64) -> bool
+    needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { Failure, CdpError, std.json.Bad }
+{
+    let poll: u64 = 0
+    let poll_at: u64 = 0
+    let world: u64 = 0
+    let ready_at: Option<u64> = .None
+    while true {
+        if tab.stop is .Some(f) { fail Failure { fault: f.fault, detail: f.detail.clone() } }
+        let now = std.sys.Clock.now()
+        if now >= limit { return false }
+        if tab.world != world {
+            world = tab.world
+            ready_at = .None
+            poll = 0
+        }
+        if world != 0 && poll == 0 && now >= poll_at {
+            poll = cdp.send("Runtime.evaluate", "{\"expression\":${std.json.encode(POLL_JS)},\"contextId\":$world,\"returnByValue\":true}", tab.session, limit)?
+        }
+        let .Some(m) = cdp.next(std.num.min(limit, now + POLL_NS))? else { continue }
+        match m {
+            .Event { method, session, raw } => on_event(mut cdp, mut tab, method, session, raw, limit)?,
+            .Reply { id, raw } => {
+                if id == nav { check_navigation(tab, raw)? }
+                if id == poll {
+                    poll = 0
+                    let after = std.sys.Clock.now()
+                    poll_at = after + POLL_NS
+                    let .Some(v) = evaluated(raw)? else { continue }
+                    if !v.bool_or("ready", false)? { continue }
+                    let since = ready_at ?? after
+                    ready_at = .Some(since)
+                    let network_ms = after.saturating_sub(tab.network_at) / 1_000_000
+                    if is_settled(tab.inflight.len(), network_ms, v.u64_or("still", 0)?, (after - since) / 1_000_000) { return true }
+                }
+            },
+        }
+    }
+    false
+}
+
+/// The value of a `Runtime.evaluate` reply, or `.None` when the document went away meanwhile.
+priv fn evaluated(raw: str) -> Option<std.json.Cursor> from { raw } fails { std.json.Bad } {
+    let .Some(r) = std.json.Cursor.new(raw).get_field("result")? else { return .None }
+    if r.get_field("exceptionDetails")? is .Some(_) { return .None }
+    r.field("result")?.get_field("value")?
+}
+
+/// Fail when the browser could not load the first document.
+priv fn check_navigation(tab: Tab, raw: str) fails { Failure, std.json.Bad } {
+    if cdp_error(raw)? is .Some(why) { fail Failure { fault: .Refused, detail: "the browser refused the URL: $why" } }
+    let r = std.json.Cursor.new(raw).field("result")?
+    let error = r.str_or("errorText", "")?
+    if error.is_empty() { return }
+    if tab.refused is .Some(f) { fail Failure { fault: f.fault, detail: f.detail.clone() } }
+    if r.bool_or("isDownload", false)? { fail Failure { fault: .Format, detail: "the URL is a file download" } }
+    fail Failure { fault: net_fault(error), detail: "the browser could not load the page: $error" }
+}
+
+/// Read the page. `.None` means that it moved to another document, so the caller waits again.
+priv fn read_page(mut cdp: Cdp, mut tab: Tab, settled: bool) -> Option<Capture>
+    needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { Failure, CdpError, std.json.Bad }
+{
+    let deadline = std.sys.Clock.now() + CAPTURE_GRACE_NS
+    let late = Failure { fault: .Timeout, detail: "the page did not load in time" }
+    if tab.world == 0 {
+        if settled { return .None }
+        fail late
+    }
+    // A script that never ends would also block our own.
+    if !settled { let _ = cdp.send("Runtime.terminateExecution", "{}", tab.session, deadline)? }
+    let params = "{\"expression\":${std.json.encode(read_js())},\"contextId\":${tab.world},\"returnByValue\":true}"
+    let got: Result<str, CdpError> = try cdp.call("Runtime.evaluate", params, tab.session, deadline)
+    let raw = match move got {
+        .Ok(r) => r,
+        .Err(.Remote { .. }) => {
+            if settled { return .None }
+            fail late
+        },
+        .Err(e) => fail e,
+    }
+    // Reports that arrived meanwhile may still disqualify the page.
+    while cdp.take_queued() is .Some(m) {
+        if m is .Event { method, session, raw: text } { on_event(mut cdp, mut tab, method, session, text, deadline)? }
+    }
+    if tab.stop is .Some(f) { fail Failure { fault: f.fault, detail: f.detail.clone() } }
+    let .Some(v) = evaluated(raw)? else {
+        if settled { return .None }
+        fail late
+    }
+    let url = v.field("url")?.as_str()?
+    if url.starts_with("chrome-error:") { fail Failure { fault: net_fault(tab.net_error), detail: "the browser could not load the page: ${tab.net_error}" } }
+    if !(url.starts_with("http://") || url.starts_with("https://")) { fail Failure { fault: .Refused, detail: "the page moved to $url" } }
+    if v.bool_or("big", false)? { fail Failure { fault: .TooLarge, detail: "the page is larger than $MAX_BODY_BYTES bytes" } }
+    if !settled && v.bool_or("empty", false)? { fail late }
+    if tab.status == 0 { fail Failure { fault: .Browser, detail: "the browser reported no response for the page" } }
+    let body = std.bytes.of_str(v.field("text")?.as_str()?)
+    if body.len() > MAX_BODY_BYTES { fail Failure { fault: .TooLarge, detail: "the page is larger than $MAX_BODY_BYTES bytes" } }
+    // The browser decoded the page, so the body is UTF-8 whatever the server sent.
+    .Some(Capture { step: .Render, url: url, status: tab.status.to_u16(), content_type: "${tab.content_type}; charset=utf-8", challenged: tab.challenged, body: move body })
+}
+
+/// Keep `tab` up to date, and answer the events that hold the page until we do.
+priv fn on_event(mut cdp: Cdp, mut tab: Tab, method: str, session: str, raw: str, deadline: u64)
+    needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { CdpError, std.json.Bad }
+{
+    let p = std.json.Cursor.new(raw).field("params")?
+    match method {
+        "Fetch.requestPaused" => on_request(mut cdp, mut tab, session, p, deadline)?,
+        "Network.requestWillBeSent" => {
+            tab.network_at = std.sys.Clock.now()
+            if p.get_field("redirectResponse")? is .Some(r) { check_remote(mut tab, r)? }
+            // An event stream stays open for ever by design.
+            if p.str_or("type", "")? != "EventSource" { tab.inflight.insert(p.field("requestId")?.as_str()?, session.clone()) }
+        },
+        "Network.responseReceived" => {
+            let r = p.field("response")?
+            check_remote(mut tab, r)?
+            if session == tab.session && p.str_or("type", "")? == "Document" && p.str_or("frameId", "")? == tab.frame {
+                tab.status = r.u64_or("status", 0)?
+                tab.content_type = r.str_or("mimeType", "")?
+                tab.challenged = header(r, "cf-mitigated")? == "challenge"
+            }
+        },
+        "Network.loadingFinished" => end_request(mut tab, p)?,
+        "Network.loadingFailed" => {
+            end_request(mut tab, p)?
+            if session == tab.session && p.str_or("type", "")? == "Document" { tab.net_error = p.str_or("errorText", "")? }
+        },
+        "Runtime.executionContextCreated" => {
+            let c = p.field("context")?
+            if session == tab.session && c.str_or("name", "")? == WORLD && c.field("auxData")?.str_or("frameId", "")? == tab.frame {
+                tab.world = c.field("id")?.as_u64()?
+            }
+        },
+        "Runtime.executionContextDestroyed" => if session == tab.session && p.u64_or("executionContextId", 0)? == tab.world { tab.world = 0 },
+        "Runtime.executionContextsCleared" => if session == tab.session { tab.world = 0 },
+        "Target.attachedToTarget" => {
+            let child = p.field("sessionId")?.as_str()?
+            let kind = p.field("targetInfo")?.str_or("type", "")?
+            prepare_session(mut cdp, child, kind == "iframe" || kind == "page", deadline)?
+            let _ = cdp.send("Runtime.runIfWaitingForDebugger", "{}", child, deadline)?
+        },
+        "Target.detachedFromTarget" => {
+            let child = p.field("sessionId")?.as_str()?
+            tab.inflight = std.Map.filter(std.mem.take(mut tab.inflight), { _, owner => owner != child })
+        },
+        // A dialog stops the page until someone answers it.
+        "Page.javascriptDialogOpening" => {
+            let _ = cdp.send("Page.handleJavaScriptDialog", "{\"accept\":false}", session, deadline)?
+        },
+        "Inspector.targetCrashed" => if session == tab.session { tab.stop = .Some(Failure { fault: .Browser, detail: "the page crashed the browser tab" }) },
+        _ => {},
+    }
+}
+
+priv fn end_request(mut tab: Tab, p: std.json.Cursor) needs { std.sys.Clock } fails { std.json.Bad } {
+    tab.network_at = std.sys.Clock.now()
+    let _ = tab.inflight.remove(p.field("requestId")?.as_str()?)
+}
+
+/// Let a paused request go, or refuse it.
+priv fn on_request(mut cdp: Cdp, mut tab: Tab, session: str, p: std.json.Cursor, deadline: u64)
+    needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { CdpError, std.json.Bad }
+{
+    let id = p.field("requestId")?.as_str()?
+    let kind = p.str_or("resourceType", "")?
+    let why = ""
+    let fault: Fault = .Refused
+    match gate(p.field("request")?.field("url")?.as_str()?, kind, tab.test_port) {
+        .Allow => {},
+        .Skip => why = "not needed",
+        .Refuse { why: w } => why = w.clone(),
+        .Lookup { host } => {
+            if tab.hosts.get_cloned(host) is .Some(known) {
+                why = known
+            } else if tab.hosts.len() >= MAX_HOSTS {
+                why = "the page uses more than $MAX_HOSTS hosts"
+            } else {
+                let found: Result<Vec<str>, http.FetchError> = try http.HostLookup.resolve(host)
+                match move found {
+                    .Ok(addrs) => why = closed_reason(host, addrs),
+                    .Err(_) => {
+                        why = "$host was not found"
+                        fault = .Dns
+                    },
+                }
+                tab.hosts.insert(host.clone(), why.clone())
+            }
+        },
+    }
+    if why.is_empty() {
+        let _ = cdp.send("Fetch.continueRequest", "{\"requestId\":${std.json.encode(id)}}", session, deadline)?
+        return
+    }
+    let main = kind == "Document" && p.str_or("frameId", "")? == tab.frame
+    if main { tab.refused = .Some(Failure { fault: fault, detail: why.clone() }) }
+    // An aborted navigation leaves the current page in place. Any other reason replaces it with an error page.
+    let reason = if main { "Aborted" } else { "BlockedByClient" }
+    let _ = cdp.send("Fetch.failRequest", "{\"requestId\":${std.json.encode(id)},\"errorReason\":\"$reason\"}", session, deadline)?
+}
+
+/// End the capture when a private address answered. The name looked public when we checked it.
+priv fn check_remote(mut tab: Tab, response: std.json.Cursor) fails { std.json.Bad } {
+    let ip = response.str_or("remoteIPAddress", "")?
+    if ip.is_empty() || is_public_address(ip) { return }
+    if tab.test_port is .Some(port) {
+        let ours = response.str_or("url", "")?.starts_with("http://$TEST_HOST/")
+        if ours && ip == "127.0.0.1" && response.u64_or("remotePort", 0)? == port { return }
+    }
+    tab.stop = .Some(Failure { fault: .Refused, detail: "$ip answered a request, and it is not a public address" })
+}
+
+/// A response header by name, in any case.
+priv fn header(response: std.json.Cursor, name: str) -> str fails { std.json.Bad } {
+    let .Some(all) = response.get_field("headers")? else { return "" }
+    while all.next_field()? is .Some(f) {
+        if std.text.eq_ignore_ascii_case(f.key_str()?, name) { return f.value.as_str()? }
+    }
+    ""
+}

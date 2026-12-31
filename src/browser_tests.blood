@@ -1,0 +1,104 @@
+namespace blood_scraper
+
+/// The gate for each URL, joined so that a failure shows every answer.
+priv fn gates(urls: Vec<str>, test_port: Option<u64>) -> str {
+    let out: Vec<str> = []
+    for u in urls {
+        out.push(match gate(u, "Fetch", test_port) { .Allow => "allow", .Skip => "skip", .Refuse { .. } => "refuse", .Lookup { host } => host.clone() })
+    }
+    std.text.join(out, " ")
+}
+
+test "public addresses pass and names must be looked up first" {
+    assert gates(["https://1.1.1.1/", "https://[2606:4700:4700::1111]/x", "https://Example.com/a?b", "http://example.com:8080/"], .None) == "allow allow example.com example.com"
+}
+
+test "private addresses are refused however they are written" {
+    assert gates(["http://127.0.0.1/", "http://127.0.0.1:9222/json", "http://[::1]/", "http://[::ffff:7f00:1]/", "http://169.254.169.254/latest/", "http://2130706433/", "http://0x7f.1/", "http://192.168.1.1/", "http://localhost/", "http://a.localhost/", "http://localhost./"], .None)
+        == "refuse refuse refuse refuse refuse refuse refuse refuse refuse refuse refuse"
+}
+
+test "only http and https leave the browser" {
+    assert gates(["file:///etc/passwd", "ftp://example.com/", "chrome://version/", "view-source:https://example.com/", "ws://example.com/", "nonsense", ""], .None) == "refuse refuse refuse refuse refuse refuse refuse"
+    assert gates(["data:text/html,hi", "blob:https://example.com/1"], .None) == "allow allow"
+}
+
+test "images, media and fonts are never fetched" {
+    for kind in ["Image", "Media", "Font"] { assert gate("https://example.com/a", kind, .None) == .Skip }
+    assert gate("https://example.com/favicon.ico", "Other", .None) == .Skip
+    assert gate("https://example.com/a.png", "Document", .None) == .Lookup { host: "example.com" }
+}
+
+test "the test server is one reserved name, and only when a test asks for it" {
+    assert gates(["http://page.blood-scraper.test/"], .None) == "page.blood-scraper.test"
+    assert gates(["http://page.blood-scraper.test/", "http://127.0.0.1:4000/", "http://x.page.blood-scraper.test/", "http://localhost:4000/"], .Some(4_000)) == "allow refuse x.page.blood-scraper.test refuse"
+    assert !std.text.join(browser_args("/p", .None), " ").contains("blood-scraper.test")
+    assert std.text.join(browser_args("/p", .Some(4_000)), " ").contains("MAP page.blood-scraper.test 127.0.0.1:4000,")
+}
+
+test "a name is refused when any of its addresses is private" {
+    assert closed_reason("a.example", ["1.1.1.1", "2606:4700::1"]) == ""
+    assert closed_reason("a.example", ["1.1.1.1", "10.0.0.1"]) == "a.example points to 10.0.0.1, which is not a public address"
+    assert closed_reason("a.example", []) == "a.example has no address"
+}
+
+test "an address that answered must be public" {
+    let tab = Tab { session: "S", frame: "F", test_port: .None, network_at: 0 }
+    check_remote(mut tab, std.json.Cursor.new("{\"url\":\"https://a.example/\",\"remoteIPAddress\":\"[2606:4700::1]\",\"remotePort\":443}"))?
+    check_remote(mut tab, std.json.Cursor.new("{\"url\":\"data:,x\"}"))?
+    assert tab.stop.is_none()
+    check_remote(mut tab, std.json.Cursor.new("{\"url\":\"http://a.example/\",\"remoteIPAddress\":\"127.0.0.1\",\"remotePort\":80}"))?
+    assert tab.stop.is_some()
+}
+
+test "the test server's address is trusted for its own name and port only" {
+    let tab = Tab { session: "S", frame: "F", test_port: .Some(4_000), network_at: 0 }
+    check_remote(mut tab, std.json.Cursor.new("{\"url\":\"http://page.blood-scraper.test/\",\"remoteIPAddress\":\"127.0.0.1\",\"remotePort\":4000}"))?
+    assert tab.stop.is_none()
+    check_remote(mut tab, std.json.Cursor.new("{\"url\":\"http://a.example/\",\"remoteIPAddress\":\"127.0.0.1\",\"remotePort\":4000}"))?
+    assert tab.stop.is_some()
+}
+
+test "a page settles after a quiet moment, and restless pages settle later" {
+    assert is_settled(0, 400, 400, 400)
+    assert !is_settled(1, 900, 900, 900)
+    assert !is_settled(0, 399, 900, 900)
+    assert !is_settled(0, 900, 399, 900)
+    assert !is_settled(0, 900, 900, 100)
+    // A request that never ends, then a clock that never stops, then both.
+    assert is_settled(1, 5_000, 5_000, 4_000)
+    assert is_settled(0, 5_000, 10, 4_000)
+    assert !is_settled(1, 5_000, 10, 60_000)
+}
+
+test "browser errors become faults" {
+    let all: Vec<str> = []
+    for e in ["net::ERR_NAME_NOT_RESOLVED", "net::ERR_CERT_DATE_INVALID", "net::ERR_CONNECTION_TIMED_OUT", "net::ERR_UNSAFE_REDIRECT", "net::ERR_BLOCKED_BY_CLIENT", "net::ERR_CONNECTION_REFUSED"] { all.push(std.text.show(net_fault(e))) }
+    assert std.text.join(all, " ") == "Fault.Dns Fault.Certificate Fault.Timeout Fault.Refused Fault.Refused Fault.Connect"
+}
+
+test "a refused navigation reports our reason, not the browser's" {
+    let tab = Tab { session: "S", frame: "F", test_port: .None, network_at: 0, refused: .Some(Failure { fault: .Refused, detail: "10.0.0.1 is not a public address" }) }
+    let why = try {
+        check_navigation(tab, "{\"id\":9,\"result\":{\"frameId\":\"F\",\"errorText\":\"net::ERR_ABORTED\"}}")?
+        ""
+    } catch {
+        Failure { detail, .. } => detail,
+        std.json.Bad { .. } => "bad JSON",
+    }
+    assert why == "10.0.0.1 is not a public address"
+}
+
+test "the port file is read only when it is complete" {
+    assert parse_port_file("") == .None
+    assert parse_port_file("4321") == .None
+    assert parse_port_file("4321\n/devtools/browser/ab-cd") == .Some((4_321, "/devtools/browser/ab-cd"))
+    assert parse_port_file("0\n/devtools/browser/ab-cd") == .None
+    assert parse_port_file("4321\n@evil.example/") == .None
+}
+
+test "headers are found in any case" {
+    let r = std.json.Cursor.new("{\"headers\":{\"server\":\"x\",\"CF-Mitigated\":\"challenge\"}}")
+    assert header(r, "cf-mitigated")? == "challenge"
+    assert header(r, "missing")? == ""
+}
