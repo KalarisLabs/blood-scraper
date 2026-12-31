@@ -1,0 +1,381 @@
+/// The crawl queue. Pure: no I/O, and the clock is always an argument.
+///
+/// Every change to what is queued or done goes through [[Frontier.apply]], so replaying the same
+/// events gives the same queue. Pacing times are the one thing that is not replayed.
+namespace blood_scraper
+
+/// Times a page is started before an interrupted one is given up as failed.
+pub const CRAWL_PAGE_ATTEMPTS: u64 = 3
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct CrawlLimits {
+    /// Pages started. Failed pages count, skipped pages do not.
+    pub max_pages: u64 = 100
+    pub max_depth: u64 = 5
+    pub max_queue: u64 = 10_000
+    /// Stop after this many finished pages in a row with no new matching text. 0 turns this off.
+    pub patience: u64 = 20
+    /// The least time between two requests to one host.
+    pub delay_ms: u64 = 1_000
+    /// A site may ask for a longer delay, such as with `Crawl-delay`, up to this.
+    pub max_delay_ms: u64 = 60_000
+}
+
+@derive(Copy, Eq, Show)
+pub enum PageState {
+    Queued
+    Active
+    Done
+    Failed
+    /// Not to be fetched: refused by robots.txt, or another name for a page already fetched.
+    Skipped
+}
+
+@derive(Eq, Show)
+pub struct CrawlPage {
+    pub url: str
+    /// What requests to it are paced by.
+    pub host: str
+    pub depth: u64
+    pub score: u64
+    pub state: PageState
+    /// The order in which pages were found. It breaks ties.
+    pub seq: u64
+    pub attempts: u64 = 0
+}
+
+/// A link found on a page, with the score the ranking gave it.
+@derive(Eq, Show)
+pub struct FoundLink {
+    pub url: str
+    pub score: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum StopReason {
+    /// The page budget is used up.
+    Budget
+    /// Too many pages in a row added no matching text.
+    Dry
+    /// Nothing is left to fetch.
+    Empty
+}
+
+@derive(Eq, Show)
+pub enum CrawlNext {
+    Fetch { url: str, depth: u64 }
+    /// Every host with queued pages is being paced. Ask again at this time.
+    Wait { until_ms: u64 }
+    /// Nothing is queued, but pages in progress may add more.
+    Idle
+    Stop(StopReason)
+}
+
+/// One change to the queue. These are the lines of the journal.
+@derive(Eq, Show, std.Json)
+pub enum CrawlEvent {
+    /// The first line of a journal.
+    Start { version: u64, seed: str, path_prefix: str, any_host: bool, limits: CrawlLimits }
+    Add { url: str, depth: u64, score: u64 }
+    Take { url: str }
+    Done { url: str, matches: u64 }
+    Fail { url: str }
+    Skip { url: str }
+    Delay { host: str, ms: u64 }
+    Limits { limits: CrawlLimits }
+    /// The last owner of the journal stopped with pages in progress.
+    Recover
+}
+
+@derive(Copy)
+priv struct HostPace {
+    /// The delay the site asked for, before the limits apply.
+    asked_ms: u64 = 0
+    /// No request before this.
+    ready_ms: u64 = 0
+    /// The value of `ready_ms` before the latest take, restored when that page turns out to be skipped.
+    held_ms: u64 = 0
+}
+
+pub struct Frontier {
+    pub limits: CrawlLimits
+    pub scope: CrawlScope
+    priv entries: Vec<CrawlPage>
+    priv index: std.BTreeMap<str, u64>
+    priv hosts: std.BTreeMap<str, HostPace>
+    priv found: u64 = 0
+    priv queued: u64 = 0
+    priv active: u64 = 0
+    priv done: u64 = 0
+    priv failed: u64 = 0
+    priv dry: u64 = 0
+}
+
+pub fn Frontier.new(scope: CrawlScope, limits: CrawlLimits) -> Frontier {
+    Frontier { limits: limits, scope: scope.clone(), entries: [], index: std.BTreeMap.new(), hosts: std.BTreeMap.new() }
+}
+
+/// Every page the queue knows, in the order it was found. Evicted pages are gone.
+pub fn Frontier.pages(f: Frontier) -> [CrawlPage] from { f } { f.entries.view_of() }
+
+pub fn Frontier.page(f: Frontier, url: str) -> Option<CrawlPage> {
+    let .Some(clean) = known_form(f, url) else { return .None }
+    let .Some(i) = index_of(f, clean) else { return .None }
+    .Some(f.entries[i].clone())
+}
+
+pub fn Frontier.queued_count(f: Frontier) -> u64 { f.queued }
+pub fn Frontier.active_count(f: Frontier) -> u64 { f.active }
+pub fn Frontier.done_count(f: Frontier) -> u64 { f.done }
+pub fn Frontier.failed_count(f: Frontier) -> u64 { f.failed }
+
+priv fn host_of(url: str) -> str {
+    if url_parts(url) is .Some(parts) { parts.host.clone() } else { "" }
+}
+
+priv fn pace_of(f: Frontier, host: str) -> HostPace { f.hosts.get_cloned(host) ?? HostPace {} }
+
+/// Never shorter than our own delay, and a site cannot push it past the maximum.
+priv fn delay_of(limits: CrawlLimits, pace: HostPace) -> u64 {
+    std.num.max(limits.delay_ms, std.num.min(pace.asked_ms, limits.max_delay_ms))
+}
+
+priv fn later(now_ms: u64, delay_ms: u64) -> u64 {
+    if delay_ms > std.u64.MAX - now_ms { std.u64.MAX } else { now_ms + delay_ms }
+}
+
+priv fn move_to(mut f: Frontier, i: u64, to: PageState) {
+    match f.entries[i].state {
+        .Queued => f.queued -= 1,
+        .Active => f.active -= 1,
+        .Done => f.done -= 1,
+        .Failed => f.failed -= 1,
+        .Skipped => {},
+    }
+    match to {
+        .Queued => f.queued += 1,
+        .Active => f.active += 1,
+        .Done => f.done += 1,
+        .Failed => f.failed += 1,
+        .Skipped => {},
+    }
+    f.entries[i].state = to
+}
+
+priv fn index_of(f: Frontier, url: str) -> Option<u64> { f.index.get_cloned(url) }
+
+/// `url` as the queue knows it: as given when that is known, and normalised otherwise.
+priv fn known_form(f: Frontier, url: str) -> Option<str> {
+    if f.index.contains(url) { return .Some(url.clone()) }
+    normalize_url(url)
+}
+
+priv fn append_page(mut f: Frontier, move page: CrawlPage) {
+    let at: u64 = f.entries.len()
+    f.index.insert(page.url.clone(), at)
+    f.entries.push(move page)
+}
+
+/// The queued page that would be fetched last.
+priv fn worst_queued(f: Frontier) -> Option<u64> {
+    let worst: Option<u64> = .None
+    for i in 0..f.entries.len() {
+        if f.entries[i].state != .Queued || f.entries[i].attempts > 0 { continue }
+        if worst is .Some(w) {
+            let a = f.entries[i].score
+            let b = f.entries[w].score
+            if a > b || (a == b && f.entries[i].depth < f.entries[w].depth) { continue }
+            if a == b && f.entries[i].depth == f.entries[w].depth && f.entries[i].seq < f.entries[w].seq { continue }
+        }
+        worst = .Some(i)
+    }
+    worst
+}
+
+priv fn apply_add(mut f: Frontier, url: str, depth: u64, score: u64) -> bool {
+    if depth > f.limits.max_depth || !f.scope.contains(url) { return false }
+    if index_of(f, url) is .Some(i) {
+        // A queued page takes the best score and the shortest path seen for it.
+        if f.entries[i].state != .Queued { return false }
+        if score <= f.entries[i].score && depth >= f.entries[i].depth { return false }
+        f.entries[i].score = std.num.max(score, f.entries[i].score)
+        f.entries[i].depth = std.num.min(depth, f.entries[i].depth)
+        return true
+    }
+    let page = CrawlPage { url: url.clone(), host: host_of(url), depth: depth, score: score, state: .Queued, seq: f.found }
+    if f.queued < f.limits.max_queue {
+        append_page(mut f, move page)
+        f.queued += 1
+    } else {
+        // A full queue keeps the better page.
+        let .Some(w) = worst_queued(f) else { return false }
+        if score < f.entries[w].score || (score == f.entries[w].score && depth >= f.entries[w].depth) { return false }
+        let _ = f.index.remove(f.entries[w].url)
+        f.index.insert(url.clone(), w)
+        f.entries[w] = move page
+    }
+    f.found += 1
+    true
+}
+
+priv fn apply_skip(mut f: Frontier, url: str) -> bool {
+    if index_of(f, url) is .Some(i) {
+        if !(f.entries[i].state == .Queued || f.entries[i].state == .Active) { return false }
+        move_to(mut f, i, .Skipped)
+        return true
+    }
+    // Remember a name we have never queued, so that it is not fetched later.
+    append_page(mut f, CrawlPage { url: url.clone(), host: host_of(url), depth: 0, score: 0, state: .Skipped, seq: f.found })
+    f.found += 1
+    true
+}
+
+priv fn finish(mut f: Frontier, url: str, to: PageState) -> bool {
+    let .Some(i) = index_of(f, url) else { return false }
+    if f.entries[i].state != .Active { return false }
+    move_to(mut f, i, to)
+    true
+}
+
+/// Make one change. False when the event changes nothing. URLs must already be normalised.
+pub fn Frontier.apply(mut f: Frontier, event: CrawlEvent) -> bool {
+    match event {
+        .Start { .. } => false,
+        .Add { url, depth, score } => apply_add(mut f, url, depth, score),
+        .Take { url } => {
+            let .Some(i) = index_of(f, url) else { return false }
+            if f.entries[i].state != .Queued { return false }
+            f.entries[i].attempts += 1
+            move_to(mut f, i, .Active)
+            true
+        },
+        .Done { url, matches } => {
+            if !finish(mut f, url, .Done) { return false }
+            f.dry = if matches == 0 { f.dry + 1 } else { 0 }
+            true
+        },
+        .Fail { url } => finish(mut f, url, .Failed),
+        .Skip { url } => apply_skip(mut f, url),
+        .Delay { host, ms } => {
+            let pace = pace_of(f, host)
+            if ms == pace.asked_ms { return false }
+            pace.asked_ms = ms
+            f.hosts.insert(host.clone(), pace)
+            true
+        },
+        .Limits { limits } => {
+            if limits == f.limits { return false }
+            f.limits = limits
+            true
+        },
+        .Recover => {
+            if f.active == 0 { return false }
+            for i in 0..f.entries.len() {
+                if f.entries[i].state != .Active { continue }
+                move_to(mut f, i, if f.entries[i].attempts >= CRAWL_PAGE_ATTEMPTS { .Failed } else { .Queued })
+            }
+            true
+        },
+    }
+}
+
+/// Queue a link. False when it is out of scope, too deep, already known or worse than a full queue.
+pub fn Frontier.add(mut f: Frontier, url: str, depth: u64, score: u64) -> bool {
+    let .Some(clean) = normalize_url(url) else { return false }
+    f.apply(.Add { url: move clean, depth: depth, score: score })
+}
+
+/// Why no further page will be started, if that is so now.
+pub fn Frontier.stop_reason(f: Frontier) -> Option<StopReason> {
+    if f.done + f.failed + f.active >= f.limits.max_pages { return .Some(.Budget) }
+    let interrupted = false
+    for i in 0..f.entries.len() {
+        if f.entries[i].state == .Queued && f.entries[i].attempts > 0 { interrupted = true }
+    }
+    // A page that was already started is finished before the dry rule applies.
+    if !interrupted && f.limits.patience > 0 && f.dry >= f.limits.patience { return .Some(.Dry) }
+    if f.queued == 0 && f.active == 0 { return .Some(.Empty) }
+    .None
+}
+
+/// Whether queued page `a` goes before `b`: interrupted first, then score, then depth, then age.
+priv fn goes_before(a: CrawlPage, b: CrawlPage) -> bool {
+    if (a.attempts > 0) != (b.attempts > 0) { return a.attempts > 0 }
+    if a.score != b.score { return a.score > b.score }
+    if a.depth != b.depth { return a.depth < b.depth }
+    a.seq < b.seq
+}
+
+/// Start the best page whose host may be asked now.
+pub fn Frontier.take(mut f: Frontier, now_ms: u64) -> CrawlNext {
+    if f.stop_reason() is .Some(why) { return .Stop(why) }
+    if f.queued == 0 { return .Idle }
+    let best: Option<u64> = .None
+    let soonest: u64 = std.u64.MAX
+    for i in 0..f.entries.len() {
+        if f.entries[i].state != .Queued { continue }
+        if best is .Some(b) {
+            if !goes_before(f.entries[i], f.entries[b]) { continue }
+        }
+        let pace = pace_of(f, f.entries[i].host)
+        if pace.ready_ms > now_ms {
+            soonest = std.num.min(soonest, pace.ready_ms)
+            continue
+        }
+        best = .Some(i)
+    }
+    let .Some(i) = best else { return .Wait { until_ms: soonest } }
+    let url = f.entries[i].url.clone()
+    let depth = f.entries[i].depth
+    let host = f.entries[i].host.clone()
+    let pace = pace_of(f, host)
+    pace.held_ms = pace.ready_ms
+    pace.ready_ms = later(now_ms, delay_of(f.limits, pace))
+    f.hosts.insert(move host, pace)
+    let _ = f.apply(.Take { url: url.clone() })
+    .Fetch { url: move url, depth: depth }
+}
+
+/// The delay runs again from the end of a request.
+priv fn rest(mut f: Frontier, host: str, now_ms: u64) {
+    let pace = pace_of(f, host)
+    pace.ready_ms = std.num.max(pace.ready_ms, later(now_ms, delay_of(f.limits, pace)))
+    f.hosts.insert(host.clone(), pace)
+}
+
+/// A started page was read. `matches` is the amount of new matching text, and 0 means none.
+pub fn Frontier.done(mut f: Frontier, url: str, matches: u64, now_ms: u64) -> bool {
+    let .Some(clean) = known_form(f, url) else { return false }
+    if !f.apply(.Done { url: clean.clone(), matches: matches }) { return false }
+    rest(mut f, host_of(clean), now_ms)
+    true
+}
+
+/// A started page could not be read. It is not tried again.
+pub fn Frontier.fail_page(mut f: Frontier, url: str, now_ms: u64) -> bool {
+    let .Some(clean) = known_form(f, url) else { return false }
+    if !f.apply(.Fail { url: clean.clone() }) { return false }
+    rest(mut f, host_of(clean), now_ms)
+    true
+}
+
+/// Never fetch `url`. For a started page this means no request was made, so its host is not paced.
+pub fn Frontier.skip(mut f: Frontier, url: str) -> bool {
+    let .Some(clean) = known_form(f, url) else { return false }
+    let started = if index_of(f, clean) is .Some(i) { f.entries[i].state == .Active } else { false }
+    if !f.apply(.Skip { url: clean.clone() }) { return false }
+    if started {
+        let host = host_of(clean)
+        let pace = pace_of(f, host)
+        pace.ready_ms = pace.held_ms
+        f.hosts.insert(move host, pace)
+    }
+    true
+}
+
+/// Pace every host with queued pages from now, for a process that does not know when the last request was.
+pub fn Frontier.hold(mut f: Frontier, now_ms: u64) {
+    for i in 0..f.entries.len() {
+        if f.entries[i].state == .Queued { rest(mut f, f.entries[i].host.clone(), now_ms) }
+    }
+}

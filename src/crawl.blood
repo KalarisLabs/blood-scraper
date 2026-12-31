@@ -1,0 +1,123 @@
+/// Which URLs are the same page, and which pages belong to a crawl. Pure: no I/O.
+/// The queue is in `crawl_frontier.blood` and the journal is in `crawl_journal.blood`.
+namespace blood_scraper
+
+/// Longer URLs are not crawled.
+pub const CRAWL_MAX_URL_BYTES: u64 = 2_048
+
+/// Query keys that only say where a visitor came from. They never select content.
+/// The list is short on purpose: `ref`, `source` and the like choose content on some sites.
+priv fn is_tracking(key: str) -> bool {
+    match key {
+        "utm_source" | "utm_medium" | "utm_campaign" | "utm_term" | "utm_content" | "utm_id"
+        | "gclid" | "dclid" | "fbclid" | "msclkid" | "yclid" | "igshid" | "mc_cid" | "mc_eid" | "_hsenc" | "_hsmi" => true,
+        _ => false,
+    }
+}
+
+/// Uppercase the hex of every escape and decode the unreserved ones (RFC 3986 section 6.2.2).
+/// Text with a stray `%` is left alone, because decoding next to one can create a new escape.
+priv fn canonical_escapes(s: str) -> str {
+    let data = std.bytes.of_str(s)
+    let bytes = data.view_of()
+    for i in 0..bytes.len() {
+        if bytes[i] == '%' && escape_at(bytes, i).is_none() { return s.clone() }
+    }
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let i: u64 = 0
+    while i < bytes.len() {
+        if escape_at(bytes, i) is .Some(v) {
+            if is_unreserved(v) { out.push_byte(v) } else { push_escape(mut out, v) }
+            i += 3
+        } else {
+            out.push_byte(bytes[i])
+            i += 1
+        }
+    }
+    out.into_str_lossy()
+}
+
+/// The query with each part in canonical form and without tracking keys, in its own order.
+/// `.None` when tracking keys were all it had. Each part is treated alone, so doing this twice changes nothing.
+priv fn clean_query(query: str) -> Option<str> {
+    let parts = query.split("&")
+    let kept: Vec<str> = []
+    for part in parts {
+        let clean = canonical_escapes(part)
+        let pair = clean.split("=")
+        let key = if pair.len() == 0 { "" } else { pair[0].clone() }
+        if !is_tracking(key) { kept.push(move clean) }
+    }
+    if kept.is_empty() && !parts.is_empty() { return .None }
+    .Some(std.text.join(kept, "&"))
+}
+
+/// The form of `raw` that is fetched and that tells two pages apart, or `.None` when we do not crawl it.
+///
+/// It lowercases the scheme and host, drops a default port and the fragment, resolves dot segments,
+/// normalises percent escapes and removes tracking keys. It keeps apart what a server may treat
+/// differently: a trailing slash, the order of query keys, `http` and `https`, and `www.`.
+pub fn normalize_url(raw: str) -> Option<str> {
+    if raw.len() > 4 * CRAWL_MAX_URL_BYTES { return .None }
+    let parsed: Result<std.url.Url, std.Malformed> = try std.url.parse(raw)
+    let .Ok(u) = parsed else { return .None }
+    if !(u.scheme == "http" || u.scheme == "https") || u.host.is_empty() || !u.userinfo.is_empty() { return .None }
+    let out = "${u.scheme}://${u.host}"
+    if u.port is .Some(port) { out = "$out:$port" }
+    out = "$out${canonical_escapes(u.path)}"
+    if u.query is .Some(query) {
+        if clean_query(query) is .Some(kept) { out = "$out?$kept" }
+    }
+    if out.len() > CRAWL_MAX_URL_BYTES { return .None }
+    .Some(move out)
+}
+
+/// The parts of a normalised URL that scope and pacing look at.
+priv struct UrlParts {
+    host: str
+    port: Option<u16>
+    path: str
+}
+
+priv fn url_parts(url: str) -> Option<UrlParts> {
+    let parsed: Result<std.url.Url, std.Malformed> = try std.url.parse(url)
+    let .Ok(u) = parsed else { return .None }
+    .Some(UrlParts { host: u.host.clone(), port: u.port, path: u.path.clone() })
+}
+
+/// Which pages a crawl may visit.
+@derive(Eq, Show)
+pub struct CrawlScope {
+    pub host: str
+    pub port: Option<u16>
+    /// `/docs` covers `/docs` and `/docs/a`, but not `/docs-old`.
+    pub path_prefix: str = "/"
+    /// Let links leave the host. The path prefix still applies.
+    pub any_host: bool = false
+}
+
+/// The scope of a crawl that starts at `seed`. `.None` when the seed or the prefix is not usable,
+/// or when the seed is outside the prefix.
+pub fn crawl_scope(seed: str, path_prefix: str = "", any_host: bool = false) -> Option<CrawlScope> {
+    let .Some(url) = normalize_url(seed) else { return .None }
+    let .Some(parts) = url_parts(url) else { return .None }
+    let prefix = "/"
+    if !path_prefix.is_empty() {
+        if !path_prefix.starts_with("/") || path_prefix.contains("?") || path_prefix.contains("#") { return .None }
+        let .Some(full) = normalize_url("https://scope.invalid$path_prefix") else { return .None }
+        let .Some(clean) = url_parts(full) else { return .None }
+        prefix = clean.path.clone()
+    }
+    let scope = CrawlScope { host: parts.host.clone(), port: parts.port, path_prefix: move prefix, any_host: any_host }
+    if !scope.contains(url) { return .None }
+    .Some(move scope)
+}
+
+/// Whether the normalised `url` is inside the scope.
+pub fn CrawlScope.contains(s: CrawlScope, url: str) -> bool {
+    let .Some(parts) = url_parts(url) else { return false }
+    if !s.any_host && (parts.host != s.host || parts.port != s.port) { return false }
+    if !parts.path.starts_with(s.path_prefix) { return false }
+    let n: u64 = s.path_prefix.len()
+    s.path_prefix.ends_with("/") || parts.path.len() == n || parts.path.byte(n) == '/'
+}

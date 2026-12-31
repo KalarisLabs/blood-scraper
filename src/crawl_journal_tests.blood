@@ -1,0 +1,401 @@
+namespace blood_scraper
+
+priv const SIM: str = "https://sim.test"
+priv const SIM_PAGES: u64 = 16
+priv const JOURNAL: str = "/j"
+
+priv fn pick(graph: u64, page: u64, salt: u64) -> u64 { (graph * 7_919 + page * 104_729 + salt * 1_299_709 + 13) % 999_983 }
+
+/// The number in `.../p7`.
+priv fn page_number(url: str) -> u64 {
+    let n: u64 = 0
+    let from: u64 = SIM.len() + 2
+    for i in from..url.len() {
+        let b: u8 = url.byte(i)
+        if b >= '0' && b <= '9' { n = n * 10 + (b - '0').to_u64() }
+    }
+    n
+}
+
+/// What the simulated site does with one page. The answer depends on the graph and the URL only.
+priv fn visit(mut c: Crawl, graph: u64, url: str, now_ms: u64) needs { std.sys.Fs } fails { CrawlError } {
+    let i = page_number(url)
+    let kind = if i == 0 { 9 } else { pick(graph, i, 1) % 10 }
+    if kind == 0 {
+        assert c.fail_page(url, now_ms)?
+        return
+    }
+    if kind == 1 {
+        // robots.txt refuses it.
+        assert c.skip(url)?
+        return
+    }
+    let links: Vec<FoundLink> = []
+    for k in 0..5 {
+        let to = if k < 2 { (i + k + 1) % SIM_PAGES } else { pick(graph, i, k + 2) % SIM_PAGES }
+        let extra = if k == 4 { "?utm_source=x#top" } else { "" }
+        links.push(FoundLink { url: "$SIM/p$to$extra", score: pick(graph, i, k + 20) % 5 })
+    }
+    links.push(FoundLink { url: "https://elsewhere.test/x", score: 9 })
+    let landed = if kind == 2 { "$SIM/r$i" } else { "" }
+    let done = CrawlVisit { url: url.clone(), landed: landed, matches: pick(graph, i, 3) % 3, links: links }
+    assert c.done(done, now_ms)?
+}
+
+/// Run until the crawl stops. Returns the pages it was told to fetch.
+priv fn drive(mut c: Crawl, graph: u64) -> Vec<str> needs { std.sys.Fs } fails { CrawlError } {
+    let fetched: Vec<str> = []
+    let now: u64 = 1_000
+    let turns: u64 = 0
+    loop {
+        turns += 1
+        assert turns < 1_000
+        match c.next(now)? {
+            .Fetch { url, .. } => {
+                fetched.push(url.clone())
+                visit(mut c, graph, url, now + 5)?
+            },
+            .Wait { until_ms } => {
+                assert until_ms > now
+                now = until_ms
+            },
+            .Idle => { assert false },
+            .Stop(_) => break,
+        }
+    }
+    fetched
+}
+
+/// Everything about a queue that must survive a crash.
+priv fn picture(f: Frontier) -> str {
+    let out = std.bytes.Bytes.new()
+    for p in f.pages() {
+        let state: u64 = match p.state { .Queued => 0, .Active => 1, .Done => 2, .Failed => 3, .Skipped => 4 }
+        out.push_str("${p.url} $state ${p.depth} ${p.score}\n")
+    }
+    out.push_str("${f.queued_count()} ${f.active_count()} ${f.done_count()} ${f.failed_count()}")
+    out.into_str_lossy()
+}
+
+/// Open the journal, run until the crawl stops and close. Returns the pages fetched and the final queue.
+priv fn session(path: str, graph: u64, setup: CrawlSetup) -> (Vec<str>, str) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(path, setup, 0)?
+    defer c.close()
+    let fetched = drive(mut c, graph)?
+    let shot = picture(c.frontier())
+    (move fetched, move shot)
+}
+
+/// One full crawl with nothing going wrong.
+priv struct Run {
+    fetched: Vec<str>
+    journal: Vec<u8>
+    picture: str
+    /// For each fetched page, the journal size once its outcome was fully written.
+    finished_at: Vec<u64>
+}
+
+/// Where the line that records the outcome of `url` ends. Found by text search, not by replaying.
+priv fn outcome_end(journal: str, url: str) -> u64 {
+    for kind in ["Done", "Fail", "Skip"] {
+        let found: Result<u64, std.NotFound> = try journal.find("\"ev\":{\"$kind\":{\"url\":\"$url\"")
+        if found is .Ok(at) {
+            let newline: Result<u64, std.NotFound> = try journal.find_from("\n", at)
+            if newline is .Ok(end) { return end + 1 }
+        }
+    }
+    assert false
+    0
+}
+
+priv fn uninterrupted(graph: u64, setup: CrawlSetup) -> Run needs { std.sys.Fs } fails { CrawlError, std.sys.IoError } {
+    std.sys.Fs.write(JOURNAL, [])?
+    let (fetched, shot) = session(JOURNAL, graph, setup)?
+    let journal = std.sys.Fs.read(JOURNAL)?
+    let text = std.text.from_utf8_lossy(journal.view_of())
+    let finished_at: Vec<u64> = []
+    for url in fetched { finished_at.push(outcome_end(text, url)) }
+    // No page is fetched twice, and the sizes rise with each one.
+    for i in 1..fetched.len() {
+        assert finished_at[i] > finished_at[i - 1]
+        for j in 0..i { assert fetched[j] != fetched[i] }
+    }
+    Run { fetched: fetched, journal: journal, picture: shot, finished_at: finished_at }
+}
+
+/// Start from the first `cut` bytes of `journal`, as a crash leaves them, and finish the crawl.
+/// The pages already finished must not be fetched, and every other page must be, in the same order.
+priv fn resume_at(graph: u64, setup: CrawlSetup, run: Run, journal: [u8], cut: u64, finished: u64) needs { std.sys.Fs, std.test.Asserts } fails { CrawlError, std.sys.IoError } {
+    std.sys.Fs.write(JOURNAL, journal[0..cut].to_vec())?
+    let (fetched, shot) = session(JOURNAL, graph, setup)?
+    let want = run.fetched.view_of()[finished..run.fetched.len()].to_vec()
+    std.test.assert_eq("fetched after a cut at byte $cut", std.text.join(fetched, " "), std.text.join(want, " "))
+    std.test.assert_eq("queue after a cut at byte $cut", shot, run.picture)
+}
+
+priv fn finished_by(run: Run, cut: u64) -> u64 {
+    let n: u64 = 0
+    while n < run.finished_at.len() && run.finished_at[n] <= cut { n += 1 }
+    n
+}
+
+priv fn cut_everywhere(graph: u64, setup: CrawlSetup) -> Run needs { std.sys.Fs, std.test.Asserts } fails { CrawlError, std.sys.IoError } {
+    let run = uninterrupted(graph, setup)?
+    for cut in 0..(run.journal.len() + 1) {
+        resume_at(graph, setup, run, run.journal.view_of(), cut, finished_by(run, cut))?
+    }
+    run
+}
+
+priv fn wide() -> CrawlSetup {
+    CrawlSetup { seed: "$SIM/p0", limits: CrawlLimits { max_pages: 100, max_depth: 16, patience: 0, delay_ms: 10 } }
+}
+
+priv fn limited(limits: CrawlLimits) -> CrawlSetup { CrawlSetup { seed: "$SIM/p0", limits: limits } }
+
+priv fn stopped_by(run: Run) -> Option<StopReason> fails { CrawlError } {
+    let replay = replay_crawl(run.journal.view_of())?
+    if replay.frontier is .Some(f) { f.stop_reason() } else { .None }
+}
+
+/// Whether a queued page was pushed out: its `Add` line is in the journal and it is not in the queue.
+priv fn evicted(run: Run) -> bool {
+    let text = std.text.from_utf8_lossy(run.journal.view_of())
+    for i in 0..SIM_PAGES {
+        if text.contains("\"Add\":{\"url\":\"$SIM/p$i\"") && !run.picture.contains("$SIM/p$i ") { return true }
+    }
+    false
+}
+
+test "a journal cut at every byte resumes with no lost and no repeated page" {
+    provide { std.sys.MemFs } {
+        let run = cut_everywhere(1, wide())?
+        // The graph exercises what it should.
+        assert run.fetched.len() >= 12
+        let text = std.text.from_utf8_lossy(run.journal.view_of())
+        for kind in ["Done", "Fail", "Skip"] { assert text.contains("\"$kind\"") }
+        assert text.contains("$SIM/r")
+    }
+}
+
+test "the same holds when the budget, patience or a full queue ends the crawl" {
+    provide { std.sys.MemFs } {
+        let budget = cut_everywhere(2, limited(CrawlLimits { max_pages: 5, patience: 0, delay_ms: 10 }))?
+        assert stopped_by(budget)? == .Some(.Budget)
+        let dry = cut_everywhere(3, limited(CrawlLimits { patience: 1, delay_ms: 10 }))?
+        assert stopped_by(dry)? == .Some(.Dry)
+        let narrow = cut_everywhere(5, limited(CrawlLimits { max_queue: 2, max_depth: 3, patience: 0, delay_ms: 10 }))?
+        assert evicted(narrow)
+        assert narrow.fetched.len() >= 4
+    }
+}
+
+test "a second crash after a resume is survived too" {
+    provide { std.sys.MemFs } {
+        let setup = wide()
+        let run = uninterrupted(3, setup)?
+        let size: u64 = run.journal.len()
+        let cut: u64 = 1
+        while cut <= size {
+            std.sys.Fs.write(JOURNAL, run.journal.view_of()[0..cut].to_vec())?
+            let _ = session(JOURNAL, 3, setup)?
+            // This journal holds a `Recover` line or a fresh start. Cut it again, further on.
+            let second = std.sys.Fs.read(JOURNAL)?
+            let again = cut + (second.len() - cut) / 3
+            let text = std.text.from_utf8_lossy(second.view_of())
+            let done: u64 = 0
+            while done < run.fetched.len() && outcome_end(text, run.fetched[done]) <= again { done += 1 }
+            resume_at(3, setup, run, second.view_of(), again, done)?
+            cut += 61
+        }
+    }
+}
+
+test "replaying a whole journal rebuilds the exact queue" {
+    provide { std.sys.MemFs } {
+        let run = uninterrupted(4, limited(CrawlLimits { max_pages: 9, max_depth: 3, max_queue: 3, patience: 3, delay_ms: 10 }))?
+        let replay = replay_crawl(run.journal.view_of())?
+        assert replay.valid_bytes == run.journal.len()
+        let .Some(f) = move replay.frontier.clone() else { assert false; return }
+        assert picture(f) == run.picture
+    }
+}
+
+priv fn two_lines() -> str {
+    let setup = wide()
+    let start: CrawlEvent = .Start { version: CRAWL_JOURNAL_VERSION, seed: setup.seed.clone(), path_prefix: "", any_host: false, limits: setup.limits }
+    "${crawl_journal_line(0, start)}${crawl_journal_line(1, .Take { url: "$SIM/p0" })}"
+}
+
+priv fn corrupt_line_of(data: str) -> u64 {
+    let got: Result<CrawlReplay, CrawlError> = try replay_crawl(std.bytes.of_str(data).view_of())
+    match got {
+        .Ok(_) => 0,
+        .Err(e) => if e is .Corrupt { line } { line } else { 999 },
+    }
+}
+
+test "damage in the middle is reported and the file is left alone" {
+    provide { std.sys.MemFs } {
+        let setup = wide()
+        let run = uninterrupted(1, setup)?
+        let text = std.text.from_utf8_lossy(run.journal.view_of())
+        let lines = text.split("\n")
+        // One changed byte, one line removed, one line written twice.
+        let changed = text.replace("$SIM/p1\"", "$SIM/p9\"")
+        assert changed != text
+        assert corrupt_line_of(changed) > 1
+        let removed = text.replace("${lines[2]}\n", "")
+        assert corrupt_line_of(removed) == 3
+        let doubled = text.replace("${lines[2]}\n", "${lines[2]}\n${lines[2]}\n")
+        assert corrupt_line_of(doubled) == 4
+        std.sys.write_text(JOURNAL, removed)?
+        assert open_error(JOURNAL, setup) == "corrupt"
+        assert std.sys.Fs.read_text(JOURNAL)? == removed
+    }
+}
+
+test "a damaged or torn last line is dropped" {
+    let good = two_lines()
+    let size: u64 = good.len()
+    for tail in ["garbage\n", "\n", "{\"n\":2,\"crc\":\"00000000\",\"ev\":\"Recover\"}\n", "{\"n\":2,", "\u{0}\u{0}\u{0}"] {
+        let replay = replay_crawl(std.bytes.of_str("$good$tail").view_of())?
+        assert replay.lines == 2
+        assert replay.valid_bytes == size
+    }
+    // A line with a good checksum but the wrong number is not accepted either.
+    let skipped = replay_crawl(std.bytes.of_str("$good${crawl_journal_line(3, .Recover)}").view_of())?
+    assert skipped.lines == 2
+}
+
+test "a file that is not a journal is never overwritten" {
+    for text in ["my notes\n", "my notes", "{\"name\":1}\n", "a\nb\n"] {
+        assert corrupt_line_of(text) == 1
+    }
+    provide { std.sys.MemFs } {
+        std.sys.write_text(JOURNAL, "my notes")?
+        assert open_error(JOURNAL, wide()) == "corrupt"
+        assert std.sys.Fs.read_text(JOURNAL)? == "my notes"
+    }
+}
+
+priv fn open_error(path: str, setup: CrawlSetup) -> str needs { std.sys.Fs } {
+    let got: Result<u64, CrawlError> = try {
+        let c = Crawl.open(path, setup, 0)?
+        c.close()
+        0
+    }
+    // Both arms of every error, so that a new one cannot be missed here.
+    match got {
+        .Ok(_) => "",
+        .Err(.Locked) => "locked",
+        .Err(.Corrupt { .. }) => "corrupt",
+        .Err(.Mismatch { .. }) => "mismatch",
+        .Err(.BadSeed) => "bad seed",
+        .Err(.Io { .. }) => "io",
+    }
+}
+
+test "a journal has one owner at a time, on the real file system" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("crawl-")?
+        defer temp.close_quiet()
+        let path = std.path.join(temp.path(), "journal")
+        {
+            let c = Crawl.open(path, wide(), 0)?
+            defer c.close()
+            assert open_error(path, wide()) == "locked"
+        }
+        assert open_error(path, wide()) == ""
+    }
+}
+
+test "the real file system keeps and resumes a crawl" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("crawl-")?
+        defer temp.close_quiet()
+        let path = std.path.join(temp.path(), "journal")
+        let setup = wide()
+        let (first, shot) = session(path, 1, setup)?
+        // Leave a torn line behind, as a crash in the middle of a write does.
+        let file = std.sys.Fs.open(path, .Append)?
+        let torn = try std.sys.Fs.write_all(file, std.bytes.of_str("{\"n\":99,\"cr").view_of())
+        std.sys.Fs.close(move file)?
+        assert torn.is_ok()
+        let (more, after) = session(path, 1, setup)?
+        assert more.is_empty()
+        assert after == shot
+        assert first.len() >= 12
+        assert !std.sys.Fs.read_text(path)?.contains("\"n\":99,\"cr")
+    }
+}
+
+test "another crawl's journal is refused, and new limits continue an old one" {
+    provide { std.sys.MemFs } {
+        let small = CrawlSetup { seed: "$SIM/p0", limits: CrawlLimits { max_pages: 3, patience: 0, delay_ms: 10 } }
+        assert session(JOURNAL, 1, small)?.0.len() >= 3
+        let before = std.sys.Fs.read_text(JOURNAL)?
+        assert open_error(JOURNAL, CrawlSetup { seed: "$SIM/p1" }) == "mismatch"
+        assert open_error(JOURNAL, CrawlSetup { seed: "$SIM/p0", path_prefix: "/p0" }) == "mismatch"
+        assert open_error(JOURNAL, CrawlSetup { seed: "nonsense" }) == "bad seed"
+        assert std.sys.Fs.read_text(JOURNAL)? == before
+        assert !session(JOURNAL, 1, wide())?.0.is_empty()
+        let data = std.sys.Fs.read(JOURNAL)?
+        assert replay_crawl(data.view_of())?.valid_bytes == data.len()
+    }
+}
+
+test "after a restart the host is paced before the first request" {
+    provide { std.sys.MemFs } {
+        let setup = wide()
+        {
+            let c = Crawl.open(JOURNAL, setup, 0)?
+            defer c.close()
+            assert c.next(100)? is .Fetch { .. }
+        }
+        let again = Crawl.open(JOURNAL, setup, 500)?
+        defer again.close()
+        assert again.next(500)? == .Wait { until_ms: 510 }
+        assert again.next(510)? == .Fetch { url: "$SIM/p0", depth: 0 }
+    }
+}
+
+priv fn start_and_die(setup: CrawlSetup) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(JOURNAL, setup, 0)?
+    defer c.close()
+    assert c.next(1_000)? == .Fetch { url: "$SIM/p0", depth: 0 }
+}
+
+test "a page that kills the process three times is given up" {
+    provide { std.sys.MemFs } {
+        let setup = wide()
+        for _ in 0..CRAWL_PAGE_ATTEMPTS { start_and_die(setup)? }
+        let c = Crawl.open(JOURNAL, setup, 0)?
+        defer c.close()
+        assert c.next(1_000)? == .Stop(.Empty)
+        assert c.frontier().page("$SIM/p0") is .Some(seed) && seed.state == .Failed
+    }
+}
+
+priv fn add_from_sitemap(setup: CrawlSetup) needs { std.sys.Fs } fails { CrawlError } {
+    let c = Crawl.open(JOURNAL, setup, 0)?
+    defer c.close()
+    let links = [FoundLink { url: "$SIM/a", score: 1 }, FoundLink { url: "$SIM/b", score: 2 }, FoundLink { url: "https://elsewhere.test/", score: 3 }]
+    assert c.add_all(links, 1)? == 2
+    assert !c.add("$SIM/a#x", 1, 1)?
+    assert c.set_delay(SIM, 30_000)?
+}
+
+test "sitemap links and site delays are kept across a restart" {
+    provide { std.sys.MemFs } {
+        let setup = wide()
+        add_from_sitemap(setup)?
+        let c = Crawl.open(JOURNAL, setup, 0)?
+        defer c.close()
+        assert c.frontier().queued_count() == 3
+        assert c.next(0)? == .Fetch { url: "$SIM/p0", depth: 0 }
+        assert c.next(0)? == .Wait { until_ms: 30_000 }
+        assert !c.fail_page("$SIM/a", 0)?
+        assert !c.done(CrawlVisit { url: "$SIM/a" }, 0)?
+    }
+}

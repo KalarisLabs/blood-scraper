@@ -1,0 +1,379 @@
+/// The crawl on disk: one JSON line per change, appended and never rewritten.
+///
+/// `{"n":7,"crc":"9a3f01c2","ev":{"Take":{"url":"https://a.test/"}}}`
+///
+/// `n` counts lines from 0 and `crc` is the CRC-32C of `n:ev`. A damaged last line is what a crash
+/// leaves, so it is cut off. Damage anywhere else is reported and the file is left as it is.
+namespace blood_scraper
+
+pub const CRAWL_JOURNAL_VERSION: u64 = 1
+priv const LINE_HEAD: str = "{\"n\":"
+
+@derive(Eq, Show)
+pub enum CrawlError {
+    /// Another process is writing this journal.
+    Locked
+    /// The file is damaged before its last line, or is not a journal. `line` counts from 1.
+    Corrupt { line: u64 }
+    /// The journal belongs to another crawl or to another version of the format.
+    Mismatch { reason: str }
+    /// The seed URL or path prefix cannot be crawled.
+    BadSeed
+    /// Reading or writing failed. After a failed write the crawl accepts no more changes.
+    Io { reason: str }
+}
+
+/// What a crawl is for. `limits` may change between runs, and the rest may not.
+@derive(Eq, Show)
+pub struct CrawlSetup {
+    pub seed: str
+    pub path_prefix: str = ""
+    pub any_host: bool = false
+    pub limits: CrawlLimits = CrawlLimits {}
+}
+
+priv fn checksum(n: u64, event: [u8]) -> str {
+    let data = std.bytes.Bytes.new()
+    data.push_u64(n)
+    data.push_byte(':')
+    data.push_bytes(event)
+    std.text.fmt_hex_u64(std.hash.crc32c(data.view_of()).to_u64(), 8)
+}
+
+/// Line number `n`, with its newline.
+pub fn crawl_journal_line(n: u64, event: CrawlEvent) -> str {
+    let json = std.json.encode(event)
+    let crc = checksum(n, std.bytes.of_str(json).view_of())
+    "$LINE_HEAD$n,\"crc\":\"$crc\",\"ev\":$json}\n"
+}
+
+/// The event in `line`, which has no newline, when it is whole and is line `n`.
+priv fn read_line(line: [u8], n: u64) -> Option<CrawlEvent> {
+    let head = "$LINE_HEAD$n,\"crc\":\""
+    let start: u64 = head.len()
+    // 8 hex digits, `","ev":`, at least two bytes of JSON and the closing brace.
+    if line.len() < start + 8 + 7 + 3 || !begins(line, 0, head) { return .None }
+    if !begins(line, start + 8, "\",\"ev\":") || line[line.len() - 1] != '}' { return .None }
+    let event = line[(start + 15)..(line.len() - 1)]
+    if !begins(line, start, checksum(n, event)) { return .None }
+    let text: Result<str, std.Malformed> = try std.text.from_utf8_slice(event)
+    let .Ok(json) = text else { return .None }
+    let decoded: Result<CrawlEvent, std.json.Bad> = try std.json.decode<CrawlEvent>(json)
+    if decoded is .Ok(e) { .Some(e.clone()) } else { .None }
+}
+
+/// A journal read back.
+pub struct CrawlReplay {
+    /// `.None` when not even the first line was written.
+    pub frontier: Option<Frontier>
+    /// The first line.
+    pub start: Option<CrawlEvent>
+    pub lines: u64
+    /// Bytes that are whole lines. Anything after them was cut off by a crash.
+    pub valid_bytes: u64
+    /// A page was started at some time, so a request may have been made.
+    pub requested: bool = false
+}
+
+priv fn frontier_of(start: CrawlEvent) -> Frontier fails { CrawlError } {
+    let .Start { version, seed, path_prefix, any_host, limits } = start else { fail .Corrupt { line: 1 } }
+    if version != CRAWL_JOURNAL_VERSION { fail .Mismatch { reason: "journal version $version" } }
+    let .Some(scope) = crawl_scope(seed, path_prefix, any_host) else { fail .BadSeed }
+    let .Some(first) = normalize_url(seed) else { fail .BadSeed }
+    let frontier = Frontier.new(scope, limits)
+    // The seed is part of the first line, so a crawl cannot exist without it.
+    let _ = frontier.apply(.Add { url: move first, depth: 0, score: std.u64.MAX })
+    frontier
+}
+
+/// Rebuild the queue from the bytes of a journal. Pure.
+pub fn replay_crawl(data: [u8]) -> CrawlReplay fails { CrawlError } {
+    let queue: Option<Frontier> = .None
+    let start: Option<CrawlEvent> = .None
+    let lines: u64 = 0
+    let valid: u64 = 0
+    let requested = false
+    let at: u64 = 0
+    while at < data.len() {
+        let stop = at
+        while stop < data.len() && data[stop] != '\n' { stop += 1 }
+        if stop == data.len() { break }
+        let read = read_line(data[at..stop], lines)
+        let .Some(event) = read else {
+            if stop + 1 == data.len() { break }
+            fail .Corrupt { line: lines + 1 }
+        }
+        if lines == 0 {
+            let first = frontier_of(event)?
+            queue = .Some(move first)
+            start = .Some(event.clone())
+        } else {
+            if event is .Take { .. } { requested = true }
+            let taken = std.mem.replace(mut queue, .None)
+            if taken is .Some(_) {
+                let .Some(frontier) = move taken else { fail .Corrupt { line: lines + 1 } }
+                let _ = frontier.apply(event)
+                queue = .Some(move frontier)
+            }
+        }
+        lines += 1
+        at = stop + 1
+        valid = at
+    }
+    // With no whole line, the file may only be the start of a first line, or we would erase a stranger's file.
+    if lines == 0 {
+        let head = "${LINE_HEAD}0,\"crc\":\""
+        for i in 0..std.num.min(head.len(), data.len()) {
+            if data[i] != head.byte(i) { fail .Corrupt { line: 1 } }
+        }
+    }
+    CrawlReplay { frontier: move queue, start: move start, lines: lines, valid_bytes: valid, requested: requested }
+}
+
+/// A crawl that this process owns. Close it to give the journal back. A process that dies gives it back too.
+pub linear struct Crawl {
+    priv queue: Frontier
+    priv lock: std.sys.Fs.Lock
+    priv file: std.os.Fd
+    /// The number of the next line.
+    priv lines: u64
+    priv bytes: u64
+    priv broken: bool = false
+}
+
+priv fn io_error(what: str) -> CrawlError { .Io { reason: what.clone() } }
+
+/// The bytes of the journal. A missing file is an empty one.
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { CrawlError } {
+    let found = std.sys.Fs.exists(path) catch { _ => fail io_error("cannot look for the journal") }
+    if !found { return [] }
+    let data = std.sys.Fs.read(path) catch { _ => fail io_error("cannot read the journal") }
+    data
+}
+
+/// Cut off a torn end, when there is one, and open the journal for appending.
+priv fn open_file(path: str, size: u64, keep: u64) -> std.os.Fd needs { std.sys.Fs } fails { CrawlError } {
+    if keep < size {
+        try {
+            let cut = std.sys.Fs.open(path, .ReadWrite)?
+            let done: Result<(), std.sys.IoError> = try {
+                std.sys.Fs.truncate(cut, keep)?
+                std.sys.Fs.sync(cut, .Ordered)?
+            }
+            std.sys.Fs.close_quiet(move cut)
+            done?
+        } catch { _ => fail io_error("cannot cut off the torn end of the journal") }
+    }
+    let file = std.sys.Fs.open(path, .Append) catch { _ => fail io_error("cannot open the journal") }
+    file
+}
+
+/// Apply `event` and, when it changed something, add its line to `out`.
+priv fn record(mut c: Crawl, mut out: std.bytes.Bytes, event: CrawlEvent) -> bool {
+    if !c.queue.apply(event) { return false }
+    note(mut c, mut out, event)
+    true
+}
+
+/// Add the line for a change the queue has already made.
+priv fn note(mut c: Crawl, mut out: std.bytes.Bytes, event: CrawlEvent) {
+    out.push_str(crawl_journal_line(c.lines, event))
+    c.lines += 1
+}
+
+/// Write the lines in one call. `durable` also pushes them past the operating system's cache.
+priv fn commit(mut c: Crawl, out: std.bytes.Bytes, durable: bool) needs { std.sys.Fs } fails { CrawlError } {
+    if out.is_empty() { return }
+    let wrote: Result<(), std.sys.IoError> = try {
+        std.sys.Fs.write_all(c.file, out.view_of())?
+        if durable { std.sys.Fs.sync(c.file, .Ordered)? }
+    }
+    if wrote.is_err() {
+        // The queue in memory is now ahead of the disk. Stop here, and leave no half line behind.
+        c.broken = true
+        std.sys.Fs.truncate(c.file, c.bytes) catch { _ => fail io_error("cannot write the journal or cut it back") }
+        fail io_error("cannot write the journal")
+    }
+    c.bytes += out.len()
+}
+
+priv fn usable(c: Crawl) fails { CrawlError } {
+    if c.broken { fail io_error("an earlier write failed") }
+}
+
+priv fn start_of(setup: CrawlSetup) -> CrawlEvent {
+    .Start {
+        version: CRAWL_JOURNAL_VERSION, seed: setup.seed.clone(), path_prefix: setup.path_prefix.clone(),
+        any_host: setup.any_host, limits: setup.limits,
+    }
+}
+
+/// Fail unless the journal that begins with `start` is for the crawl in `setup`.
+priv fn same_crawl(start: CrawlEvent, setup: CrawlSetup) fails { CrawlError } {
+    let .Start { seed, path_prefix, any_host, .. } = start else { fail .Corrupt { line: 1 } }
+    if normalize_url(seed) != normalize_url(setup.seed) { fail .Mismatch { reason: "the journal is for $seed" } }
+    if path_prefix != setup.path_prefix || any_host != setup.any_host { fail .Mismatch { reason: "the journal has another scope" } }
+}
+
+/// What has to be on disk before a new journal or a new owner does anything.
+priv fn begin(mut c: Crawl, resumed: bool, requested: bool, setup: CrawlSetup, now_ms: u64) needs { std.sys.Fs } fails { CrawlError } {
+    let out = std.bytes.Bytes.new()
+    if resumed {
+        let _ = record(mut c, mut out, .Limits { limits: setup.limits })
+        let _ = record(mut c, mut out, .Recover)
+        if requested { c.queue.hold(now_ms) }
+    } else {
+        note(mut c, mut out, start_of(setup))
+    }
+    commit(mut c, out, true)?
+}
+
+/// Read the journal, check that it is ours and make the crawl. The caller holds the lock.
+priv fn load(path: str, setup: CrawlSetup) -> (Frontier, std.os.Fd, u64, u64, bool, bool) needs { std.sys.Fs } fails { CrawlError } {
+    let data = read_file(path)?
+    let replay = replay_crawl(data.view_of())?
+    let resumed = replay.start.is_some()
+    if replay.start is .Some(start) { same_crawl(start, setup)? }
+    let CrawlReplay { frontier, lines, valid_bytes, requested, .. } = move replay
+    let queue = if frontier.is_some() {
+        let .Some(found) = move frontier else { fail .Corrupt { line: 1 } }
+        found
+    } else {
+        frontier_of(start_of(setup))?
+    }
+    let file = open_file(path, data.len(), valid_bytes)?
+    (move queue, move file, lines, valid_bytes, resumed, requested)
+}
+
+/// Start the crawl in the journal at `path`, or continue it. The directory must exist.
+pub fn Crawl.open(path: str, setup: CrawlSetup, now_ms: u64) -> Crawl needs { std.sys.Fs } fails { CrawlError } {
+    if crawl_scope(setup.seed, setup.path_prefix, setup.any_host).is_none() { fail .BadSeed }
+    let got = std.sys.Fs.try_lock_path(path) catch { _ => fail io_error("cannot lock the journal") }
+    let .Some(lock) = move got else { fail .Locked }
+    let loaded: Result<(Frontier, std.os.Fd, u64, u64, bool, bool), CrawlError> = try load(path, setup)
+    match move loaded {
+        .Err(e) => {
+            std.sys.Fs.Lock.release(move lock)
+            fail e
+        },
+        .Ok(parts) => {
+            let (queue, file, lines, bytes, resumed, requested) = move parts
+            let crawl = Crawl { queue: move queue, lock: move lock, file: move file, lines: lines, bytes: bytes }
+            let ready: Result<(), CrawlError> = try begin(mut crawl, resumed, requested, setup, now_ms)
+            if ready is .Err(e) {
+                let why = e.clone()
+                crawl.close()
+                fail why
+            }
+            crawl
+        },
+    }
+}
+
+/// Close the journal and give up the lock.
+pub fn Crawl.close(move c: Crawl) needs { std.sys.Fs } {
+    let Crawl { queue, lock, file, .. } = move c
+    std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.Lock.release(move lock)
+}
+
+/// The queue, to read. Change it only through the crawl, or the change is not on disk.
+pub fn Crawl.frontier(c: Crawl) -> view Frontier from { c } { c.queue }
+
+/// Queue one link, such as a sitemap entry. See [[Frontier.add]].
+pub fn Crawl.add(mut c: Crawl, url: str, depth: u64, score: u64) -> bool needs { std.sys.Fs } fails { CrawlError } {
+    c.add_all([FoundLink { url: url.clone(), score: score }], depth)? == 1
+}
+
+priv fn record_links(mut c: Crawl, mut out: std.bytes.Bytes, links: [FoundLink], depth: u64) -> u64 {
+    let changed: u64 = 0
+    for link in links {
+        if normalize_url(link.url) is .Some(url) {
+            if record(mut c, mut out, .Add { url: url.clone(), depth: depth, score: link.score }) { changed += 1 }
+        }
+    }
+    changed
+}
+
+/// Queue many links at one depth with one write. Returns how many were new or improved.
+pub fn Crawl.add_all(mut c: Crawl, links: [FoundLink], depth: u64) -> u64 needs { std.sys.Fs } fails { CrawlError } {
+    usable(c)?
+    let out = std.bytes.Bytes.new()
+    let changed = record_links(mut c, mut out, links, depth)
+    commit(mut c, out, false)?
+    changed
+}
+
+/// Start the next page. The start is on disk before the caller gets the URL.
+pub fn Crawl.next(mut c: Crawl, now_ms: u64) -> CrawlNext needs { std.sys.Fs } fails { CrawlError } {
+    usable(c)?
+    let next = c.queue.take(now_ms)
+    if next is .Fetch { url, .. } {
+        let out = std.bytes.Bytes.new()
+        note(mut c, mut out, .Take { url: url.clone() })
+        commit(mut c, out, false)?
+    }
+    next
+}
+
+/// What one fetched page gave.
+@derive(Eq, Show)
+pub struct CrawlVisit {
+    /// The URL that [[Crawl.next]] gave.
+    pub url: str
+    /// Where redirects ended, when somewhere else. It is then not fetched under that name.
+    pub landed: str = ""
+    /// New text that matches the goal. 0 means none.
+    pub matches: u64 = 0
+    pub links: Vec<FoundLink> = []
+}
+
+/// Record a finished page and the links on it, in one write. False when the page was not in progress.
+pub fn Crawl.done(mut c: Crawl, visit: CrawlVisit, now_ms: u64) -> bool needs { std.sys.Fs } fails { CrawlError } {
+    usable(c)?
+    let .Some(url) = known_form(c.queue, visit.url) else { return false }
+    let .Some(page) = c.queue.page(url) else { return false }
+    if page.state != .Active { return false }
+    let out = std.bytes.Bytes.new()
+    if normalize_url(visit.landed) is .Some(landed) {
+        if landed != url { let _ = record(mut c, mut out, .Skip { url: landed.clone() }) }
+    }
+    let _ = record_links(mut c, mut out, visit.links, page.depth + 1)
+    // Last, so that a crash never leaves a finished page with some of its links unrecorded.
+    let _ = c.queue.done(url, visit.matches, now_ms)
+    note(mut c, mut out, .Done { url: url.clone(), matches: visit.matches })
+    commit(mut c, out, true)?
+    true
+}
+
+/// Record a page that could not be read.
+pub fn Crawl.fail_page(mut c: Crawl, url: str, now_ms: u64) -> bool needs { std.sys.Fs } fails { CrawlError } {
+    usable(c)?
+    let .Some(clean) = known_form(c.queue, url) else { return false }
+    if !c.queue.fail_page(clean, now_ms) { return false }
+    let out = std.bytes.Bytes.new()
+    note(mut c, mut out, .Fail { url: clean.clone() })
+    commit(mut c, out, true)?
+    true
+}
+
+/// Never fetch `url`, such as when robots.txt refuses it.
+pub fn Crawl.skip(mut c: Crawl, url: str) -> bool needs { std.sys.Fs } fails { CrawlError } {
+    usable(c)?
+    let .Some(clean) = known_form(c.queue, url) else { return false }
+    if !c.queue.skip(clean) { return false }
+    let out = std.bytes.Bytes.new()
+    note(mut c, mut out, .Skip { url: clean.clone() })
+    commit(mut c, out, false)?
+    true
+}
+
+/// Pace the host of `url` as the site asks, within the limits.
+pub fn Crawl.set_delay(mut c: Crawl, url: str, delay_ms: u64) -> bool needs { std.sys.Fs } fails { CrawlError } {
+    usable(c)?
+    let .Some(clean) = normalize_url(url) else { return false }
+    let out = std.bytes.Bytes.new()
+    let changed = record(mut c, mut out, .Delay { host: host_of(clean), ms: delay_ms })
+    commit(mut c, out, false)?
+    changed
+}

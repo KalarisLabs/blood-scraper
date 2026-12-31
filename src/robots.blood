@@ -1,0 +1,275 @@
+/// robots.txt as RFC 9309 describes it: parse, then match. Pure: no I/O.
+namespace blood_scraper
+
+/// Bytes of a robots.txt that are read. RFC 9309 asks for at least 500 KiB.
+pub const ROBOTS_MAX_BYTES: u64 = 512_000
+/// `Sitemap` lines that are kept.
+pub const ROBOTS_MAX_SITEMAPS: u64 = 100
+priv const MAX_DELAY_SECONDS: u64 = 86_400
+
+/// One `Allow` or `Disallow` line, with its path in comparison form.
+@derive(Eq, Show)
+pub struct RobotsRule {
+    pub allow: bool
+    pub path: str
+}
+
+/// What one robots.txt fetch lets this crawler do.
+@derive(Eq, Show)
+pub struct RobotsPolicy {
+    /// The rules could not be had, so nothing may be fetched.
+    pub closed: bool = false
+    pub rules: Vec<RobotsRule> = []
+    /// Not part of RFC 9309. The largest `Crawl-delay` among the groups that apply.
+    pub crawl_delay_ms: Option<u64> = .None
+    pub sitemaps: Vec<str> = []
+}
+
+/// Turn a robots.txt fetch into a policy. `status` is `.None` when the server was not reached.
+/// A 4xx answer allows everything. A server error, or any answer that is not 2xx or 4xx, allows nothing.
+pub fn robots_policy(status: Option<u16>, body: [u8], token: str) -> RobotsPolicy {
+    match status {
+        .Some(s) => if s >= 200 && s < 300 {
+            parse_robots(body, token)
+        } else if s >= 400 && s < 500 {
+            RobotsPolicy {}
+        } else {
+            RobotsPolicy { closed: true }
+        },
+        .None => RobotsPolicy { closed: true },
+    }
+}
+
+/// Read the groups that apply to `token`, or the `*` groups when none names it.
+pub fn parse_robots(body: [u8], token: str) -> RobotsPolicy {
+    let end: u64 = body.len()
+    if end > ROBOTS_MAX_BYTES {
+        end = ROBOTS_MAX_BYTES
+        // A line cut in half would be a different rule, so drop it.
+        while end > 0 && body[end - 1] != '\n' && body[end - 1] != '\r' { end -= 1 }
+    }
+    let at: u64 = if end >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF { 3 } else { 0 }
+
+    let named: Vec<RobotsRule> = []
+    let star: Vec<RobotsRule> = []
+    let named_delay: Option<u64> = .None
+    let star_delay: Option<u64> = .None
+    let sitemaps: Vec<str> = []
+    let found_named = false
+    // Which groups the current group belongs to, and whether its user-agent list has ended.
+    let is_named = false
+    let is_star = false
+    let in_rules = false
+
+    while at < end {
+        let stop = at
+        while stop < end && body[stop] != '\n' && body[stop] != '\r' { stop += 1 }
+        let line = body[at..stop]
+        at = stop + 1
+        let length: u64 = line.len()
+        let hash: u64 = 0
+        while hash < length && line[hash] != '#' { hash += 1 }
+        let colon: u64 = 0
+        while colon < hash && line[colon] != ':' { colon += 1 }
+        if colon == hash { continue }
+        let key = std.text.ascii_lower_str(std.text.from_utf8_lossy(line[0..colon]).trim())
+        let value = trimmed(line[(colon + 1)..hash])
+        match key {
+            "user-agent" => {
+                if in_rules {
+                    is_named = false
+                    is_star = false
+                    in_rules = false
+                }
+                if names_all(value) { is_star = true }
+                if names_token(value, token) {
+                    is_named = true
+                    found_named = true
+                }
+            },
+            "allow" | "disallow" => {
+                in_rules = true
+                if value.len() == 0 || (value[0] != '/' && value[0] != '*') { continue }
+                let rule = RobotsRule { allow: key == "allow", path: comparison_form(value, true) }
+                if is_named { named.push(rule.clone()) }
+                if is_star { star.push(move rule) }
+            },
+            "crawl-delay" => {
+                if delay_ms(value) is .Some(ms) {
+                    if is_named { named_delay = .Some(std.num.max(ms, named_delay ?? 0)) }
+                    if is_star { star_delay = .Some(std.num.max(ms, star_delay ?? 0)) }
+                }
+            },
+            "sitemap" => {
+                if value.len() > 0 && sitemaps.len() < ROBOTS_MAX_SITEMAPS {
+                    sitemaps.push(std.text.from_utf8_lossy(value))
+                }
+            },
+            _ => {},
+        }
+    }
+    if found_named {
+        RobotsPolicy { rules: move named, crawl_delay_ms: named_delay, sitemaps: move sitemaps }
+    } else {
+        RobotsPolicy { rules: move star, crawl_delay_ms: star_delay, sitemaps: move sitemaps }
+    }
+}
+
+/// Whether `url`, an absolute URL or a path that starts with `/`, may be fetched.
+/// The longest matching rule wins, and `Allow` wins a tie.
+pub fn RobotsPolicy.allows(p: RobotsPolicy, url: str) -> bool {
+    if p.closed { return false }
+    let target = url.clone()
+    if !url.starts_with("/") {
+        let parsed: Result<std.url.Url, std.Malformed> = try std.url.parse(url)
+        match parsed {
+            .Ok(u) => {
+                target = u.path.clone()
+                if u.query is .Some(q) { target = "$target?$q" }
+            },
+            .Err(_) => return false,
+        }
+    }
+    let path = comparison_form(std.bytes.of_str(target), false)
+    if path == "/robots.txt" { return true }
+    let best: u64 = 0
+    let allowed = true
+    for rule in p.rules {
+        let size: u64 = rule.path.len()
+        if size < best || (size == best && !rule.allow) { continue }
+        if pattern_matches(rule.path, path) {
+            best = size
+            allowed = rule.allow
+        }
+    }
+    allowed
+}
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' || b == 0x0B || b == 0x0C }
+
+priv fn trimmed(s: [u8]) -> [u8] {
+    let from: u64 = 0
+    let to: u64 = s.len()
+    while from < to && is_blank(s[from]) { from += 1 }
+    while to > from && is_blank(s[to - 1]) { to -= 1 }
+    s[from..to]
+}
+
+priv fn names_all(value: [u8]) -> bool {
+    value.len() > 0 && value[0] == '*' && (value.len() == 1 || is_blank(value[1]))
+}
+
+/// The leading product token of `value` equals `token`, ignoring case. `/1.0` and the like are ignored.
+priv fn names_token(value: [u8], token: str) -> bool {
+    let n: u64 = 0
+    while n < value.len() && is_token_byte(value[n]) { n += 1 }
+    n > 0 && std.text.from_utf8_lossy(value[0..n]).eq_ignore_ascii_case(token)
+}
+
+priv fn is_token_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '_'
+}
+
+/// `"1.5"` is 1500. Anything that is not a plain non-negative number is ignored.
+priv fn delay_ms(value: [u8]) -> Option<u64> {
+    let seconds: u64 = 0
+    let millis: u64 = 0
+    let scale: u64 = 100
+    let dot = false
+    let digits = false
+    for b in value {
+        if b >= '0' && b <= '9' {
+            digits = true
+            let d = (b - '0').to_u64()
+            if dot {
+                millis += d * scale
+                scale /= 10
+            } else {
+                seconds = std.num.min(seconds * 10 + d, MAX_DELAY_SECONDS)
+            }
+        } else if b == '.' && !dot {
+            dot = true
+        } else {
+            return .None
+        }
+    }
+    if !digits { return .None }
+    .Some(seconds * 1000 + millis)
+}
+
+priv fn hex_value(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10) }
+    .None
+}
+
+/// The byte that the `%XX` at `at` stands for.
+priv fn escape_at(s: [u8], at: u64) -> Option<u8> {
+    if at + 2 >= s.len() || s[at] != '%' { return .None }
+    let .Some(high) = hex_value(s[at + 1]) else { return .None }
+    let .Some(low) = hex_value(s[at + 2]) else { return .None }
+    .Some(high * 16 + low)
+}
+
+/// Unreserved in RFC 3986: encoding one of these never changes what a URL means.
+priv fn is_unreserved(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '~'
+}
+
+priv fn push_escape(mut out: std.bytes.Bytes, b: u8) {
+    out.push_byte('%')
+    out.push_byte(std.enc.hex_digit_upper((b / 16).to_u64()))
+    out.push_byte(std.enc.hex_digit_upper((b % 16).to_u64()))
+}
+
+/// The ASCII form in which a rule and a URL are compared (RFC 9309 section 2.2.2).
+/// In a `pattern`, `*` and a final `$` stay special. In a URL they are literal, so they are encoded.
+priv fn comparison_form(s: [u8], pattern: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let in_query = false
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s[i]
+        if escape_at(s, i) is .Some(v) {
+            // In a query, `:` and `/` mean the same encoded or not, as in the RFC's own example.
+            if is_unreserved(v) || (in_query && (v == ':' || v == '/')) { out.push_byte(v) } else { push_escape(mut out, v) }
+            i += 3
+            continue
+        }
+        if b <= 0x20 || b >= 0x7F {
+            push_escape(mut out, b)
+        } else if b == '*' && !pattern {
+            push_escape(mut out, b)
+        } else if b == '$' && !(pattern && i + 1 == s.len()) {
+            push_escape(mut out, b)
+        } else {
+            if b == '?' { in_query = true }
+            out.push_byte(b)
+        }
+        i += 1
+    }
+    out.into_str_lossy()
+}
+
+/// Both strings are in comparison form. The pattern matches from the start of the path.
+/// Taking the leftmost match of each part between `*`s is enough, so this never backtracks.
+priv fn pattern_matches(pattern: str, path: str) -> bool {
+    let anchored = pattern.ends_with("$")
+    let body = if anchored { pattern[0..(pattern.len() - 1)].clone() } else { pattern.clone() }
+    let parts = body.split("*")
+    let count: u64 = parts.len()
+    if !path.starts_with(parts[0]) { return false }
+    let at: u64 = parts[0].len()
+    for i in 1..count {
+        let size: u64 = parts[i].len()
+        if anchored && i + 1 == count { return path.len() >= at + size && path.ends_with(parts[i]) }
+        if size == 0 { continue }
+        let found: Result<u64, std.NotFound> = try path.find_from(parts[i], at)
+        match found {
+            .Ok(where_) => { at = where_ + size },
+            .Err(_) => return false,
+        }
+    }
+    !anchored || at == path.len()
+}
