@@ -1,0 +1,121 @@
+namespace blood_scraper
+
+// Questions in the reader's words, not the page's. The numbers are floors at the
+// measured result, not a target that was met: ranking matches words, so it
+// misses synonyms such as "cost" on a page that says "pricing". Do not tune
+// against the scheduler page; it is the held-out one.
+
+priv struct Question {
+    ask: str
+    best: Vec<u64>
+}
+
+priv struct Tally {
+    first: u64
+    top3: u64
+    missed: str
+}
+
+priv fn section(mut page: Vec<Block>, title: str, paragraphs: [str]) {
+    page.push(Block { kind: .Heading { level: 2 }, trail: "Nightjar", markdown: "## $title", origins: [] })
+    for text in paragraphs {
+        page.push(Block { kind: .Paragraph, trail: "Nightjar > $title", markdown: text.clone(), origins: [] })
+    }
+}
+
+priv fn scheduler_page() -> Vec<Block> {
+    let page: Vec<Block> = [Block { kind: .Heading { level: 1 }, trail: "", markdown: "# Nightjar", origins: [] }]
+    section(mut page, "Overview", ["Nightjar runs jobs on a schedule and keeps a history of every run."])
+    section(mut page, "Creating jobs", ["Define a job with a name, a command and a cron expression.", "Job names must be unique within a workspace and may contain letters, digits and dashes."])
+    section(mut page, "Time zones", ["Schedules use UTC unless the job sets a timezone field such as Europe/Paris.", "During daylight saving changes a skipped hour runs once, at the next valid minute."])
+    section(mut page, "Concurrency", ["By default a new run is skipped while the previous one is still active. Set overlap to allow parallel runs."])
+    section(mut page, "Notifications", ["Send an email or a Slack message when a run fails. Alerts are grouped for ten minutes."])
+    section(mut page, "Secrets", ["Store passwords and keys with nightjar secret set. Values are encrypted and never written to logs."])
+    section(mut page, "Logs and retention", ["Output is kept for 30 days on the free plan and for one year on paid plans.", "Stream live output with nightjar logs --follow."])
+    section(mut page, "Pausing and deleting", ["Pause a job to stop future runs without losing its history. Deleting a job removes its history permanently."])
+    section(mut page, "Pricing", ["The free plan includes 1,000 runs each month. Paid plans start at 12 dollars per seat."])
+    section(mut page, "Self-hosting", ["Run the server from the container image. PostgreSQL 15 or later is required."])
+    page
+}
+
+priv fn tally(page: [Block], questions: [Question]) -> Tally {
+    let out = Tally { first: 0, top3: 0, missed: "" }
+    for q in questions {
+        let hits = rank_blocks(page, q.ask)
+        let place: u64 = 99
+        for i in 0..std.num.min(hits.len(), 3) {
+            if place == 99 && q.best.contains(hits[i].index) { place = i }
+        }
+        if place == 0 { out.first += 1 }
+        if place < 3 { out.top3 += 1 } else { out.missed = "${out.missed} [${q.ask}]" }
+    }
+    out
+}
+
+test "plain-word questions about the SDK page" {
+    let t = tally(docs_page(), [
+        Question { ask: "how many requests can I make", best: [9, 10] },
+        Question { ask: "what is the rate limit", best: [9, 10] },
+        Question { ask: "how do I log in", best: [6] },
+        Question { ask: "how do I get the next page", best: [14] },
+        Question { ask: "how do I install it", best: [3, 4] },
+        Question { ask: "what happens when a request fails", best: [12, 17] },
+        Question { ask: "should I retry on error", best: [12] },
+        Question { ask: "how do I verify a webhook", best: [19] },
+        Question { ask: "how long before a request times out", best: [21] },
+        Question { ask: "what is the maximum file size", best: [23] },
+        Question { ask: "is the old version still supported", best: [27] },
+        Question { ask: "how do I set the token limit", best: [25] },
+    ])
+    assert t.first >= 7
+    assert t.top3 >= 9
+}
+
+test "held-out questions about the scheduler page" {
+    let t = tally(scheduler_page(), [
+        Question { ask: "how do I schedule a new job", best: [4] },
+        Question { ask: "can two jobs have the same name", best: [5] },
+        Question { ask: "what timezone is used", best: [7] },
+        Question { ask: "what happens when the clocks change", best: [8] },
+        Question { ask: "can a job run twice at the same time", best: [10] },
+        Question { ask: "how do I get alerted on failure", best: [12] },
+        Question { ask: "where do I put my API key", best: [14] },
+        Question { ask: "how long are logs kept", best: [16] },
+        Question { ask: "watch output live", best: [17] },
+        Question { ask: "temporarily disable a job", best: [19] },
+        Question { ask: "how much does it cost", best: [21] },
+        Question { ask: "which database do I need", best: [23] },
+    ])
+    assert t.first >= 6
+    assert t.top3 >= 8
+}
+
+test "a heading does not bring the heading before it" {
+    let page: Vec<Block> = [
+        Block { kind: .Heading { level: 2 }, trail: "", markdown: "## Unrelated", origins: [] },
+        Block { kind: .Heading { level: 2 }, trail: "", markdown: "## Zebra", origins: [] },
+    ]
+    assert select_blocks(page, "zebra", 1000) == [1]
+}
+
+test "a block that fits comes alone when its heading does not" {
+    let page: Vec<Block> = [
+        Block { kind: .Heading { level: 2 }, trail: "", markdown: "## A very long heading", origins: [] },
+        Block { kind: .Paragraph, trail: "", markdown: "zebra", origins: [] },
+    ]
+    assert select_blocks(page, "zebra", 5) == [1]
+}
+
+test "link scores ignore the host and repeated words" {
+    let host = Link { url: "https://docs.example.com/pricing", text: "Pricing", block: .None }
+    assert score_link(host, "docs example", 0.0) == 0.0
+    let once = Link { url: "https://a.example/", text: "limits", block: .None }
+    let often = Link { url: "https://a.example/", text: "limits limits limits", block: .None }
+    assert score_link(once, "rate limit", 0.0) == score_link(often, "rate limit", 0.0)
+}
+
+test "plain words are indexed once and Japanese is found by part of a phrase" {
+    assert tokenize("limit").len() == 1
+    let hits = rank_blocks(docs_page(), "制限")
+    assert hits.len() == 1 && hits[0].index == 29
+}
