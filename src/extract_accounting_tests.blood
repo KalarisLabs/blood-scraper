@@ -1,0 +1,22 @@
+namespace blood_scraper
+
+priv fn audit_capture(body: [u8], doc: Document) -> Vec<str> fails { dom.ParseError } {
+    let bad = false
+    let tree = parse_capture(body, mut bad)?
+    accounting_gaps(tree, doc)
+}
+
+test "accounting rejects missing, overlapping, invalid and split UTF-8 claims" {
+    let body = std.bytes.of_str("<p>bé a</p><script>{}</script>")
+    let doc = Document { title: "", blocks: [], links: [], dropped: [] }
+    assert audit_capture(body, doc)?.len() == 2
+    doc.dropped.push(Dropped { origin: .Text { node: 2, start: 0, end: 3 }, reason: .Hidden })
+    doc.blocks.push(Block { kind: .Paragraph, trail: "", markdown: "a", origins: [.Text { node: 2, start: 4, end: 5 }] })
+    doc.blocks.push(Block { kind: .Data, trail: "", markdown: "{}", origins: [.Json { node: 3, pointer: "" }] })
+    assert audit_capture(body, doc)?.is_empty()
+    doc.dropped.push(Dropped { origin: .Text { node: 2, start: 1, end: 5 }, reason: .Duplicate })
+    doc.dropped.push(Dropped { origin: .Text { node: 2, start: 2, end: 3 }, reason: .Duplicate })
+    doc.dropped.push(Dropped { origin: .Text { node: 3, start: 0, end: 2 }, reason: .Duplicate })
+    doc.dropped.push(Dropped { origin: .Text { node: 9, start: 0, end: 2 }, reason: .Duplicate })
+    assert audit_capture(body, doc)?.len() == 5
+}

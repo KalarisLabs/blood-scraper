@@ -1,0 +1,168 @@
+/// Analyse the flat arena in document order, then roll subtree facts up in
+/// reverse order. A subtree occupies [id, end), including on malformed pages.
+namespace blood_scraper
+
+@derive(Copy, Eq)
+priv enum PageType { Article, Docs, Forum, Product, Listing, Other }
+
+@derive(Copy)
+priv struct Region {
+    parent: u64 = 0
+    end: u64 = 0
+    hidden: bool = false
+    inert: bool = false
+    boilerplate: bool = false
+    discussion: bool = false
+    in_main: bool = false
+    in_article: bool = false
+    visible: u64 = 0
+    needs_html: bool = false
+    signature: bool = false
+    layout: bool = false
+    table: u64 = 0
+    anchor: u64 = 0
+    structural: bool = false
+}
+
+priv struct Selection {
+    regions: Vec<Region>
+    kind: PageType = .Other
+    main: u64 = 0
+    article: u64 = 0
+    title: str = ""
+}
+
+priv fn attr_value(tree: dom.Tree, id: u64, name: str) -> str {
+    (tree.attr(id, name) ?? "").to_owned()
+}
+
+priv fn matches_label(labels: [str], names: [str]) -> bool {
+    for label in labels {
+        for name in names {
+            if label == name { return true }
+        }
+    }
+    false
+}
+
+priv fn noncontent(tag: str) -> bool {
+    match tag {
+        "head" | "title" | "script" | "style" | "template" | "iframe" | "noscript" | "svg" | "select" | "canvas" => true,
+        _ => false,
+    }
+}
+
+priv fn chrome(tag: str, labels: [str], role: str) -> bool {
+    tag == "nav" || tag == "menu" || tag == "footer" || tag == "button"
+        || role == "navigation" || role == "banner" || role == "contentinfo" || role == "search"
+        || matches_label(labels, ["nav", "navbar", "navigation", "menu", "site-header", "site-footer", "sidebar",
+            "breadcrumbs", "breadcrumb", "toc", "table-of-contents", "related", "advertisement", "cookie-banner",
+            "headerlink", "article-footer", "mw-editsection", "mw-portlet", "catlinks", "printfooter",
+            "vector-page-toolbar", "pagetop", "yclinks", "votelinks"])
+}
+
+priv fn app_root(tree: dom.Tree, id: u64) -> bool {
+    match tree.attr(id, "id") ?? "" {
+        "root" | "app" | "__next" | "__nuxt" => true,
+        _ => false,
+    }
+}
+
+priv fn analyse(tree: dom.Tree) -> Selection {
+    let nodes = tree.nodes()
+    let plan = Selection { regions: Vec.filled(nodes.len(), Region {}) }
+    let articles: u64 = 0
+    let cards: u64 = 0
+    let forum = false
+    let docs = false
+    let product = false
+    for id in 0..nodes.len() {
+        let parent = plan.regions[id].parent
+        let above = plan.regions[parent]
+        let r = Region { parent, end: id + 1, hidden: above.hidden, inert: above.inert,
+            boilerplate: above.boilerplate, discussion: above.discussion, in_main: above.in_main,
+            in_article: above.in_article, table: above.table, anchor: above.anchor }
+        let tag = nodes[id].tag
+        if nodes[id].kind is .Element {
+            if !r.hidden && hidden_element(tree, id) {
+                r.hidden = true
+            }
+            r.inert = r.inert || noncontent(tag)
+            if !r.hidden && tag == "title" && plan.title.is_empty() && (!above.inert || nodes[parent].tag == "head") {
+                plan.title = safe_text(nodes[id].text).trim()
+            }
+            if !r.hidden && !r.inert {
+                let labels = std.text.split_whitespace(std.text.ascii_lower_str("${attr_value(tree, id, "class")} ${attr_value(tree, id, "id")}"))
+                r.signature = above.signature || (tag == "dt" && matches_label(labels, ["sig", "sig-object"]))
+                let role = attr_value(tree, id, "role")
+                let schema = attr_value(tree, id, "itemtype")
+                let comment = matches_label(labels, ["comments", "comment", "comment-body", "comment-tree", "comment-list", "commtext", "comtr", "reply", "replies", "discussion", "forum", "thread", "post-body"]) || schema.ends_with("/Comment") || schema.ends_with("/DiscussionForumPosting")
+                r.discussion = r.discussion || comment
+                r.in_main = r.in_main || tag == "main" || role == "main"
+                r.in_article = r.in_article || tag == "article" || role == "article"
+                r.boilerplate = r.boilerplate || chrome(tag, labels, role)
+                    || (tag == "header" && !r.in_article && !r.in_main && !r.discussion && tree.find_first(id, "h1").is_none())
+                    || (tag == "aside" && !r.discussion && !r.in_article && !r.in_main)
+                if tag == "a" && tree.has_attr(id, "href") { r.anchor = id }
+                if tag == "table" {
+                    r.table = id
+                    r.layout = role == "presentation" || matches_label(labels, ["hnmain", "itemlist", "comment-tree"])
+                    if above.table != 0 { plan.regions[above.table].layout = true }
+                }
+                // A repeating story/comment row is a listing laid out with a table.
+                if tag == "tr" && r.table != 0 && matches_label(labels, ["athing", "comtr"]) { plan.regions[r.table].layout = true }
+                if r.table != 0 && (tag == "pre" || ((tag == "td" || tag == "th")
+                    && (span_value(tree, id, "colspan") != 1 || span_value(tree, id, "rowspan") != 1))) {
+                    plan.regions[r.table].needs_html = true
+                }
+                if !r.boilerplate {
+                    forum = forum || comment
+                    if r.in_article && !above.in_article { articles += 1 }
+                    if matches_label(labels, ["card", "product-card", "result", "search-result", "athing", "listing-item"]) { cards += 1 }
+                    docs = docs || tag == "pre" || matches_label(labels, ["docs", "documentation", "doc-body"]) || schema.ends_with("/TechArticle")
+                    product = product || schema.ends_with("/Product") || matches_label(labels, ["product", "product-detail", "product-price"]) || tree.attr(id, "itemprop") == .Some("price")
+                }
+            }
+        }
+        if !r.hidden && !r.inert && !r.boilerplate { r.visible = nodes[id].text.trim().len() }
+        plan.regions[id] = r
+        for kid in tree.children(id) { plan.regions[kid].parent = id }
+    }
+
+    let i = nodes.len()
+    while i > 1 {
+        i -= 1
+        let r = plan.regions[i]
+        let p = r.parent
+        plan.regions[p].end = std.num.max(plan.regions[p].end, r.end)
+        plan.regions[p].visible += r.visible
+        if r.structural || boundary(nodes[i].tag) { plan.regions[p].structural = true }
+        if r.visible > 0 {
+            if r.in_main && !plan.regions[p].in_main { plan.main = i }
+            if r.in_article && !plan.regions[p].in_article { plan.article = i }
+        }
+    }
+    plan.kind = if forum { .Forum } else if articles > 1 || cards > 1 { .Listing } else if product { .Product }
+        else if docs { .Docs } else if plan.article != 0 { .Article } else { .Other }
+    plan
+}
+
+priv fn span_value(tree: dom.Tree, id: u64, name: str) -> u64 {
+    std.num.parse_u64(attr_value(tree, id, name)) ?? 1
+}
+
+priv fn layout_cell(tag: str, plan: Selection, id: u64) -> bool {
+    (tag == "td" || tag == "th") && plan.regions[plan.regions[id].table].layout
+}
+
+priv fn selected(plan: Selection, id: u64) -> bool {
+    let r = plan.regions[id]
+    if r.hidden || r.inert || r.boilerplate { return false }
+    match plan.kind {
+        .Forum => plan.main == 0 || r.in_main || r.in_article || r.discussion,
+        .Listing | .Product => true,
+        .Docs => plan.main == 0 || r.in_main,
+        .Article => r.in_article || (plan.main != 0 && r.in_main),
+        .Other => plan.main == 0 || r.in_main,
+    }
+}
