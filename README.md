@@ -23,7 +23,7 @@ Clone https://github.com/KalarisLabs/blood-scraper and follow AGENTS.md to insta
 
 ### Or use a terminal
 
-1. Install Blood 0.0.28. On a Mac, you also need the Xcode Command Line Tools.
+1. Install Blood 0.0.28. It supports Apple Silicon Macs and Linux, but not Intel Macs or Windows. On a Mac, you also need the Xcode Command Line Tools.
 
    ```sh
    curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28

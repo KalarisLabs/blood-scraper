@@ -1,0 +1,40 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood check
+        working-directory: src
+      - run: blood test
+        working-directory: src
+      - run: python3 -m unittest discover -s eval
+      - name: Install from this checkout, use it and remove it
+        run: |
+          mkdir -p "$HOME/.claude"
+          ./install.sh
+          "$HOME/.local/bin/blood-scraper" read https://example.com
+          ./install.sh --uninstall
+          test ! -e "$HOME/.local/bin/blood-scraper"
+      - name: Render a page in the installed browser
+        run: |
+          (cd src && blood build --release)
+          src/blood_scraper read https://quotes.toscrape.com/js/ | tee page.txt
+          grep -q "browser: ok" page.txt
