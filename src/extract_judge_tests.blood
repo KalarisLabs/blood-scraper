@@ -17,3 +17,13 @@ test "a policy link and a cookie banner do not imply a wall" {
     let page = extract(std.bytes.of_str(source), "https://fixture.example/")?
     assert judge_page(page.signals, false).verdict == .Ok
 }
+
+test "a short page that only mentions consent is not a consent wall" {
+    for body in [
+        "<title>Privacy</title><main><h1>Privacy</h1><p>Consent is required for marketing mail. You can withdraw it at any time, and we delete the address within a week of your message.</p></main>",
+        "<title>Harbour wall</title><main><h1>Harbour wall</h1><p>The wall was rebuilt after the storm, and the town paid for the stone. Work took nine weeks and ended before the autumn tides. The pier is open again, and the ferry runs every hour from seven until late. Dogs may use the lower path in winter, and bicycles may use it all year.</p></main><div>We use cookies. Click Accept all to continue.</div>",
+    ] {
+        let page = extract(std.bytes.of_str(body), "https://example.com/")?
+        assert judge_page(page.signals, true).verdict == .Ok
+    }
+}

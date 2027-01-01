@@ -266,3 +266,31 @@ test "cards inside a menu or a related box do not turn an article into a listing
     let md = extract_document(std.bytes.of_str(html), "https://example.com/")?.markdown()
     assert md.starts_with("# The harbour wall") && !md.contains("One")
 }
+
+priv const WALL: str = "<p>The harbour wall was rebuilt after the storm, and the town paid for the stone itself.</p>"
+
+test "an article keeps a last paragraph that is only a link, and a last table of links" {
+    let md = fixture("<article><h1>The harbour wall</h1>$WALL$WALL$WALL<p><a href='/full'>Read the full report</a></p></article>")?.markdown()
+    assert md.contains("[Read the full report](")
+    let rows = "<tr><th>Name</th><th>Page</th></tr><tr><td><a href='/a'>North pier</a></td><td><a href='/b'>Map</a></td></tr>"
+    let table = fixture("<article><h1>The harbour wall</h1>$WALL$WALL$WALL<table>$rows</table></article>")?.markdown()
+    assert table.contains("North pier") && table.contains("Map")
+}
+
+test "code and tables above a headline stay whole" {
+    let md = fixture("<body><div><pre><span>make wall</span></pre><h1>The harbour wall</h1>$WALL$WALL$WALL</div></body>")?.markdown()
+    assert md.contains("make wall")
+}
+
+test "a site name is not a headline when the article has its own" {
+    let md = fixture("<body><header><h1>Coast Daily</h1></header><div><h1>The harbour wall</h1>$WALL$WALL$WALL</div></body>")?.markdown()
+    assert md.starts_with("# The harbour wall") && !md.contains("Coast Daily")
+    let only = fixture("<body><header><h1>The harbour wall</h1></header><div>$WALL$WALL$WALL</div></body>")?.markdown()
+    assert only.starts_with("# The harbour wall")
+}
+
+test "a table in a sidebar does not pull the column beside the article in" {
+    let aside = "<aside><table><tr><th>Mon</th><th>Tue</th></tr><tr><td>1</td><td>2</td></tr></table></aside>"
+    let md = fixture("<body><div><div><h1>The harbour wall</h1>$WALL$WALL$WALL</div><div>Rain until noon, then wind. <a href='/w'>See the full weather report for the coast and all of the islands</a></div>$aside</div></body>")?.markdown()
+    assert md.contains("rebuilt") && !md.contains("Rain until noon")
+}

@@ -12,7 +12,7 @@ priv struct Region {
     hidden: bool = false
     inert: bool = false
     boilerplate: bool = false
-    // Inside a menu, footer or sidebar. This guides the page type only, because such labels can mislead.
+    // Inside a menu, footer or sidebar. This never removes text by itself, because such labels can mislead.
     in_chrome: bool = false
     discussion: bool = false
     in_main: bool = false
@@ -38,6 +38,9 @@ priv struct Selection {
     kind: PageType = .Other
     focus: u64 = 0
     headline: u64 = 0
+    // Prose, code and data tables inside menus, footers and sidebars.
+    chrome_prose: u64 = 0
+    chrome_landmarks: u64 = 0
     main: u64 = 0
     article: u64 = 0
     title: str = ""
@@ -110,7 +113,8 @@ priv fn analyse(tree: dom.Tree) -> Selection {
         let above = plan.regions[parent]
         let r = Region { parent, end: id + 1, hidden: above.hidden, inert: above.inert,
             discussion: above.discussion, in_main: above.in_main,
-            in_article: above.in_article, table: above.table, row: above.row, anchor: above.anchor }
+            in_article: above.in_article, table: above.table, row: above.row, anchor: above.anchor,
+            in_chrome: above.in_chrome }
         let tag = nodes[id].tag
         if nodes[id].kind is .Element {
             if !r.hidden && hidden_element(tree, id) {
@@ -160,7 +164,7 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                     && (span_value(tree, id, "colspan") != 1 || span_value(tree, id, "rowspan") != 1))) {
                     plan.regions[r.table].needs_html = true
                 }
-                r.in_chrome = above.in_chrome || (r.boilerplate && tag != "body" && tag != "html")
+                r.in_chrome = r.in_chrome || (r.boilerplate && tag != "body" && tag != "html")
                 if !r.in_chrome {
                     forum = forum || comment
                     if r.in_article && !above.in_article { articles += 1 }
