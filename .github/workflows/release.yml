@@ -14,9 +14,9 @@ jobs:
       matrix:
         include:
           - { os: macos-15, system: macos-arm64 }
-          # The oldest runners, because a binary needs at least the glibc it was built with.
-          - { os: ubuntu-22.04, system: linux-x86_64 }
-          - { os: ubuntu-22.04-arm, system: linux-arm64 }
+          # Blood needs a newer Clang than Ubuntu 22.04 has. The "try" job checks that the files run there.
+          - { os: ubuntu-24.04, system: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, system: linux-arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
