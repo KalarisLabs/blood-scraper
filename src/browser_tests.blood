@@ -199,10 +199,19 @@ test "a killed janitor is replaced, under the same rules" {
         let temp = std.test.TempDir.with_prefix("blood-scraper-test-")?
         defer std.test.TempDir.close_quiet(move temp)
         let janitor = janitor_for(profile_in(temp.path(), "mine"))?
-        janitor.abort()
+        // `abort` closes the pipe before it kills, and a closed pipe tells the janitor to clean up.
+        let killer = start_helper("kill -s KILL \"$$1\"", ["${janitor.pid()}"]) catch { e => {
+            janitor.abort()
+            fail e
+        } }
+        finish_launcher(move killer)
+        let dead = has_ended(mut janitor, 5_000_000_000)
         let left = exists(std.path.join(temp.path(), "mine"))
+        janitor.abort()
         finish_janitor(start_janitor(profile_in(temp.path(), "mine"), "make")?, profile_in(temp.path(), "mine"))
-        assert left && !exists(std.path.join(temp.path(), "mine"))
+        assert dead
+        assert left
+        assert !exists(std.path.join(temp.path(), "mine"))
     }
 }
 
