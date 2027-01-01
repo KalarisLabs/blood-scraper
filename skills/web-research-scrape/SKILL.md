@@ -15,7 +15,7 @@ If the command is not found, use `~/.local/bin/blood-scraper`.
 
 - Give 1 to 10 URLs in one call. They load in parallel.
 - Each URL gets an equal share of about 24,000 characters. For a long page, read it alone.
-- When you look for one fact, add `--query` with a few keywords. It shows only the matching parts and saves tokens. It matches words, not meaning, so include synonyms: `--query "pricing cost plan"`.
+- When you look for one fact, add `--query` with a few keywords. It shows only the matching parts, usually about 1,000 tokens. Do this instead of `curl` and `grep`, which return scripts and menus. It matches words, not meaning, so include synonyms: `--query "pricing cost plan"`.
 - To find pages, use your own web search first.
 
 ## Look through a site

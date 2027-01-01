@@ -8,9 +8,9 @@
 [![CI](https://github.com/KalarisLabs/blood-scraper/actions/workflows/ci.yml/badge.svg)](https://github.com/KalarisLabs/blood-scraper/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Every agent harness can now have its own scraping engine built in.** blood-scraper adds one to Claude Code, Codex, and other coding agents. It turns web pages into clean Markdown, crawls whole sites, and tells your agent when it did not get the real page.
+**Every agent harness can now have its own scraping engine built in.** blood-scraper is an extension for your agent, whatever harness or model you use. It gives the model the part of a web page that it needs, instead of raw HTML, and says so when it did not get the real page.
 
-It is an open-source, local alternative to scraping APIs such as Firecrawl. It runs on your machine as one command and one skill, with no API key, account, or MCP server. Kalaris Labs wrote it in [Blood](https://blood-lang.org).
+It is an open-source, local alternative to scraping APIs such as Firecrawl. It runs on your machine as one command and one skill, with no API key, account, or MCP server. Any agent that can run a shell command can use it. Kalaris Labs wrote it in [Blood](https://blood-lang.org).
 
 - **Read.** Up to 10 URLs per call, loaded in parallel, as Markdown with code blocks, tables, and links.
 - **Crawl.** It follows the links closest to your goal, obeys robots.txt, and continues after a crash.
@@ -19,35 +19,51 @@ It is an open-source, local alternative to scraping APIs such as Firecrawl. It r
 
 > **Preview, version 0.1.** `read` and `crawl` work on Apple Silicon Macs and Linux. There is no PDF support yet.
 
+## Stop feeding raw HTML to your model
+
+Without a scraping engine, an agent often runs `curl`, then `grep` or `sed`. The model pays for every menu, script, and style that comes back, and it has to read past them.
+
+We looked for one known fact on each of 10 public pages, such as the Python, React, and Kubernetes docs:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tokens-dark.svg">
+  <img src="docs/assets/tokens-light.svg" alt="Tokens to find one fact on each of 10 pages. curl: 984,572. curl and grep: 197,109. curl with tags removed: 184,648. blood-scraper with --query: 9,406.">
+</picture>
+
+`blood-scraper read --query` used 21 times fewer tokens than `curl` and `grep`. Both found the answer on 9 of the 10 pages. When `--query` misses, the whole page is already on disk for the agent to search.
+
+The saving comes from `--query`. Reading all 10 pages in full with blood-scraper took 167,982 tokens, close to `curl` with the tags removed. `grep` is cheaper on pages with simple HTML, and some harnesses cut long output before the model sees it. [`BASELINE.md`](eval/BASELINE.md#tokens-for-one-fact) has the count for every page and the script to repeat the test.
+
 ## Install
+
+blood-scraper runs on Apple Silicon Macs with macOS 15 or later, and on Linux with glibc 2.35 or later (x86-64 or ARM). You do not need Blood or a compiler. Install Chrome as well if you want to read pages that need JavaScript.
 
 ### Ask your agent
 
 Paste this into Claude Code, Codex, or another coding agent:
 
 ```text
-Clone https://github.com/KalarisLabs/blood-scraper and follow AGENTS.md to install it. Show me what it will change before you change anything.
+Install blood-scraper. Follow https://raw.githubusercontent.com/KalarisLabs/blood-scraper/main/AGENTS.md and show me what it will change before you change anything.
 ```
 
 ### Or use a terminal
 
-1. Install Blood 0.0.28. It supports Apple Silicon Macs and Linux, but not Intel Macs or Windows. On a Mac, you also need the Xcode Command Line Tools.
+```sh
+curl -fsSL https://raw.githubusercontent.com/KalarisLabs/blood-scraper/main/install.sh | sh
+```
 
-   ```sh
-   curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
-   ```
+Then start a new agent session.
 
-2. Build and install blood-scraper.
+The script downloads the release for your system and checks it against a hash in this repository. It adds one command, `~/.local/bin/blood-scraper`, and one skill file for each skill folder that your agents use.
 
-   ```sh
-   git clone https://github.com/KalarisLabs/blood-scraper
-   cd blood-scraper
-   ./install.sh
-   ```
+To see the list first, or to remove everything, add an option:
 
-3. Start a new agent session.
+```sh
+curl -fsSL https://raw.githubusercontent.com/KalarisLabs/blood-scraper/main/install.sh | sh -s -- --dry-run
+curl -fsSL https://raw.githubusercontent.com/KalarisLabs/blood-scraper/main/install.sh | sh -s -- --uninstall
+```
 
-The script adds one command, `~/.local/bin/blood-scraper`, and one skill file for each skill folder that your agents use. To see the list first, run `./install.sh --dry-run`. To remove everything, run `./install.sh --uninstall`.
+To build it yourself, see [Work on it](#work-on-it).
 
 ## How your agent uses it
 
@@ -202,11 +218,14 @@ Yes. Run `blood-scraper read URL` in a terminal or a script.
 
 ## Work on it
 
-[AGENTS.md](AGENTS.md) has the rules for people and agents who change this repository. Run the tests like this:
+[AGENTS.md](AGENTS.md) has the rules for people and agents who change this repository. You need [Blood](https://blood-lang.org) 0.0.28, and on a Mac the Xcode Command Line Tools. Run the tests, then build and install your checkout:
 
 ```sh
-cd src
-blood test
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
+git clone https://github.com/KalarisLabs/blood-scraper
+cd blood-scraper
+(cd src && blood test)
+./install.sh --build
 ```
 
 - [Architecture](docs/ARCHITECTURE.md): the parts and why they are separate
@@ -216,6 +235,6 @@ blood test
 
 ## License and affiliation
 
-blood-scraper is under the [MIT license](LICENSE). `src/dom` contains Blood's HTML parser, under [Blood's MIT license](src/dom/LICENSE).
+blood-scraper is under the [MIT license](LICENSE). `src/dom` contains Blood's HTML parser, under [Blood's MIT license](src/dom/LICENSE). Each release includes `THIRD-PARTY-NOTICES.txt` with the other licenses.
 
 blood-scraper is not affiliated with Anomaly, Context.dev, Blood Browser, or Firecrawl.

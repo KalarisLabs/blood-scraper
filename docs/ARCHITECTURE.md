@@ -98,14 +98,14 @@ A crash in any Blood worker ends the whole process. A crawl therefore writes eac
 
 ```text
 AGENTS.md                             what an agent does in this repository
-install.sh                            builds the command and copies the skill
+install.sh                            downloads or builds the command, and copies the skill
 skills/web-research-scrape/SKILL.md   the only skill file, shared by every agent
 src/                                  the engine
 ```
 
 - **The skill is named for the task.** Codex shows its model only skill names by default, so `web-research-scrape` says more than `blood-scraper`.
-- **The preview builds from source.** Release builds will download at install time and be checked against hashes in this repository.
-- **There is no plugin package yet.** A plugin cannot build the command, so it needs release builds first.
+- **The installer downloads a release.** It checks the file against a hash in this repository, so a changed release does not install. `--build` builds from a checkout.
+- **There is no plugin package yet.** A plugin cannot build the command, so it will download the same releases.
 - **Codex needs one approval.** Its default sandbox blocks network access and Chrome. The skill tells the agent to ask for it.
 - **Blocking the built-in WebFetch is a separate choice.** We never turn it on silently.
 
