@@ -234,3 +234,14 @@ test "links alone are not grounds for pruning a directory or discussion" {
     let forum = fixture("<main><p>$text</p></main><div class=comments><ul>$links</ul></div>")?
     assert forum.links[7].block == .Some(1)
 }
+
+test "full document retains metadata separately from a substantial article reading" {
+    let prose = std.text.repeat("The visible report includes facts and context. ", 32)
+    let markup = "<script type='application/ld+json'>{\"name\":\"publisher metadata\"}</script>"
+    let page = extract(std.bytes.of_str("$markup<article><p>$prose</p></article>"), "https://fixture.example/")?
+    assert page.markdown == prose.trim()
+    assert page.doc.blocks[1].kind == .Data
+    assert page.doc.markdown().contains("publisher metadata")
+    let thin = extract(std.bytes.of_str("$markup<p>short</p>"), "https://fixture.example/")?
+    assert thin.markdown.contains("publisher metadata")
+}

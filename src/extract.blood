@@ -187,6 +187,21 @@ pub fn extract_document(body: [u8], base: str) -> Document fails { dom.ParseErro
     doc
 }
 
+/// Keep raw embedded metadata available to block queries without appending
+/// non-visible JSON to an already substantial article. Thin pages may have
+/// their only usable information in structured data.
+priv fn reading_markdown(doc: Document, visible_bytes: u64) -> str {
+    let n = doc.blocks.len()
+    if visible_bytes < SHORT_TEXT || n == 0 || !(doc.blocks[n - 1].kind is .Data) { return doc.markdown() }
+    let out = std.bytes.Bytes.new()
+    for block in doc.blocks {
+        if block.kind is .Data { continue }
+        if !out.is_empty() { out.push_str("\n\n") }
+        out.push_str(block.markdown)
+    }
+    out.into_str_lossy()
+}
+
 /// The shared Document deliberately omits judge evidence. Reparse the capture
 /// here to audit node numbers and recover only source text for the judge.
 /// Generated URLs, Markdown punctuation and embedded JSON cannot inflate it.
@@ -245,5 +260,6 @@ pub fn extract(body: [u8], base: str) -> Page fails { dom.ParseError } {
             signals.empty_app_root = true
         }
     }
-    Page { signals, markdown: doc.markdown(), hidden, doc }
+    let markdown = reading_markdown(doc, signals.text.len())
+    Page { signals, markdown, hidden, doc }
 }
