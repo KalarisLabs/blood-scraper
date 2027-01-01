@@ -78,7 +78,7 @@ jobs:
           docker run --rm -v "$PWD:/w" "$IMAGE" sh -c '
             if command -v apt-get >/dev/null; then apt-get update -qq && apt-get install -yqq curl ca-certificates >/dev/null; fi
             /w/blood-scraper doctor && /w/blood-scraper read https://quotes.toscrape.com/' | tee page.txt
-          grep -q "verdict: ok" page.txt
+          grep -qx "verdict: ok" page.txt
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: try
