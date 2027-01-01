@@ -1,5 +1,35 @@
 # Extraction and verdict baseline
 
+## Current engine
+
+Measured on 1 January 2027 at `710fceb`. We split WebMainBench-545 in two by a hash of the page ID. We tuned on 269 pages and used the other 276 only to check the result. We checked several versions on those 276 pages. An earlier one scored 0.473 overall, but it could drop a last link or cells of a last table, so we did not keep it.
+
+| Held-out half, 276 pages | Overall | Text edit | Code edit | Formula edit | Table edit | Table TEDS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blood `710fceb` | 0.467 | 0.698 | 0.703 | 0.346 | 0.320 | 0.270 |
+| Blood `b06993b` | 0.350 | 0.549 | 0.306 | 0.344 | 0.296 | 0.254 |
+| Trafilatura 2.0.0 | 0.316 | 0.715 | 0.203 | 0.312 | 0.199 | 0.148 |
+
+| Held-out half, 276 pages | Word precision | Word recall | Word F1 | Tokens in total | p50 time (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Blood `710fceb` | 0.728 | 0.971 | 0.792 | 1,332,873 | 8 |
+| Blood `b06993b` | 0.576 | 0.976 | 0.665 | 1,760,561 | 8 |
+| Trafilatura 2.0.0 | 0.893 | 0.778 | 0.801 | 938,598 | 121 |
+
+On the tuning half, Blood scores 0.458 overall and 0.717 on text. Trafilatura scores 0.256 and 0.720.
+
+Consent walls now have their own rule. On the 40 synthetic pages, silent failures fell to 0 of 12 in the tuning half and 1 of 12 in the held-out half. False alarms are still 2 of 8 in each half.
+
+To repeat the extraction scores, build the engine, install Trafilatura as shown under [Reproduce](#reproduce), and run this for `dev` and for `held`:
+
+```sh
+python3 eval/analysis/split.py held "$PWD/src/blood_scraper extract-stdin" --cache /tmp/u1-scoreboard-cache
+```
+
+## First baseline
+
+The rest of this document describes the first scored engine, `a5e2960`.
+
 Measured on arm64 macOS with system Python 3.9.6 and Blood 0.0.28. The
 [JSON report](baseline.json) includes dataset checksums, command versions,
 per-type results, cost, and verdict confusion matrices.

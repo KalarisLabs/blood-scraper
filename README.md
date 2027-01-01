@@ -1,15 +1,23 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img src="docs/assets/banner-light.svg" alt="blood-scraper">
+  <img src="docs/assets/banner-light.svg" alt="blood-scraper, a local web scraping engine for AI coding agents">
 </picture>
 
-# blood-scraper
+# blood-scraper: a web scraping engine for AI coding agents
 
-**The scraping engine that tells your agent when it did not get the page.**
+[![CI](https://github.com/KalarisLabs/blood-scraper/actions/workflows/ci.yml/badge.svg)](https://github.com/KalarisLabs/blood-scraper/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-blood-scraper is a local scraping engine for coding agents, written in [Blood](https://blood-lang.org) by Kalaris Labs. It comes as one command and one skill. It needs no API key, account, or MCP server.
+**Every agent harness can now have its own scraping engine built in.** blood-scraper adds one to Claude Code, Codex, and other coding agents. It turns web pages into clean Markdown, crawls whole sites, and tells your agent when it did not get the real page.
 
-> **Preview, version 0.1.** `read` and `crawl` work. We have tested them on one Apple Silicon Mac. There is no PDF support yet.
+It is an open-source, local alternative to scraping APIs such as Firecrawl. It runs on your machine as one command and one skill, with no API key, account, or MCP server. Kalaris Labs wrote it in [Blood](https://blood-lang.org).
+
+- **Read.** Up to 10 URLs per call, loaded in parallel, as Markdown with code blocks, tables, and links.
+- **Crawl.** It follows the links closest to your goal, obeys robots.txt, and continues after a crash.
+- **Render.** It opens your installed Chrome only when a page needs JavaScript.
+- **Judge.** Each page comes with a verdict, such as `ok`, `blocked`, or `login-wall`.
+
+> **Preview, version 0.1.** `read` and `crawl` work on Apple Silicon Macs and Linux. There is no PDF support yet.
 
 ## Install
 
@@ -68,7 +76,7 @@ title: Quotes to Scrape
 ...
 ```
 
-One call takes up to 10 URLs and loads them in parallel. Long pages are cut to fit the agent's context, and the full copy stays on disk. With `--query "rate limit"`, the agent sees only the matching parts.
+Long pages are cut to fit the agent's context, and the full copy stays on disk. With `--query "rate limit"`, the agent sees only the matching parts.
 
 ### Look through a whole site
 
@@ -80,11 +88,17 @@ The crawl follows the links that look closest to the goal, reports the best pass
 
 Run the same command again to continue. If robots.txt cannot be read, the queued pages wait for the next run. In our test on a local 1,000-page site, we killed the crawl 13 times. It still saved all 1,000 pages with the right text, and fetched 5 of them twice.
 
+## Which agents it works with
+
+The engine is a normal command, so any agent that can run shell commands can use it. The skill tells the agent when to use it.
+
 | Agent | Skill folder | Status |
 |---|---|---|
 | Claude Code | `~/.claude/skills` | Tested. It chose the skill by itself in our one trial |
-| Codex | `~/.agents/skills` | Not tested. You must approve the command, because the default sandbox blocks network access |
-| Cursor, OpenCode, Gemini CLI, Copilot, Pi | `~/.agents/skills` | Not tested |
+| Codex | `~/.agents/skills` | Codex CLI 0.180 loads the skill. We have not tested a full task. You must approve the command, because the default sandbox blocks network access |
+| Cursor, OpenCode, Gemini CLI, Copilot, Pi | `~/.agents/skills` | Not tested. [Tell us](https://github.com/KalarisLabs/blood-scraper/issues) how it went |
+
+[Why an agent harness needs its own scraping engine](docs/AGENT-HARNESS.md) explains the idea and how to add the engine to a harness of your own.
 
 ## Why use it
 
@@ -100,6 +114,17 @@ We gave three local tools four pages that are not what the user asked for. This 
 | Login form | `login-wall` | Success, no warning | The login form's text |
 
 All three exited with code 0. Firecrawl Local ran with its cloud service off.
+
+### It keeps code, tables, and the whole article
+
+We scored text extraction on 276 pages of the public [WebMainBench](https://github.com/opendatalab/WebMainBench) set. We did not use these pages to tune the engine. Higher is better, except for time:
+
+| Tool | Overall | Text | Code | Tables | Words found | Typical time per page |
+|---|---:|---:|---:|---:|---:|---:|
+| blood-scraper | **0.467** | 0.698 | **0.703** | **0.320** | **97%** | **8 ms** |
+| Trafilatura 2.0.0 | 0.316 | **0.715** | 0.203 | 0.199 | 78% | 121 ms |
+
+Trafilatura is slightly better on plain text, because it leaves out more of the clutter around an article. It also uses about 30% fewer tokens. The time covers extraction from a saved page, including the start of each program. [`BASELINE.md`](eval/BASELINE.md) has the full results and the commands to repeat them.
 
 ### It opens a browser only when the page needs one
 
@@ -140,7 +165,7 @@ Claude Code's built-in WebFetch [usually passes on another model's answer about 
 | `not-found` | The page is missing |
 | `error` | The fetch failed. The next line gives the reason |
 
-Verdicts come from rules, and rules can be wrong. A JavaScript page with a long menu can look complete, for example. On our 40 synthetic test pages, 4 of 24 bad pages passed as usable, and 4 of 16 good pages were called `partial`. [`BASELINE.md`](eval/BASELINE.md) has the details.
+Verdicts come from rules, and rules can be wrong. A JavaScript page with a long menu can look complete, for example. On our 40 synthetic test pages, 1 of 24 bad pages passed as usable, and 4 of 16 good pages were called `partial`. Those four use old Asian or Russian text encodings that we cannot read yet. [`BASELINE.md`](eval/BASELINE.md) has the details.
 
 ## Safety
 
@@ -150,6 +175,30 @@ Verdicts come from rules, and rules can be wrong. A JavaScript page with a long 
 - Page text is marked as untrusted. Prompt injection is still possible.
 - Blocked pages stay blocked. blood-scraper does not try to get past bot checks.
 - Blood is pre-alpha, and its TLS package has not been audited. Do not use this tool for secrets.
+
+To report a security problem, follow [SECURITY.md](SECURITY.md).
+
+## Questions
+
+### Do I need an API key?
+
+No. There is no account, server, or usage limit. Your agent's own model costs are the only costs.
+
+### Is it a Firecrawl alternative?
+
+Yes, for reading and crawling public pages from your own machine. Choose Firecrawl if you need PDF files, a hosted API, or proxies. Firecrawl also has a [free local version](https://www.firecrawl.dev/blog/firecrawl-local), which the tables above include.
+
+### Can it scrape JavaScript pages?
+
+Yes, if Chrome, Edge, Brave, or Chromium is installed. We have tested Chrome.
+
+### Does it send my data anywhere?
+
+It contacts the sites that you ask for, and the addresses that their pages load. It sends no usage data. Your agent sends the page text to its own model, as it does with any tool.
+
+### Can I use it without an agent?
+
+Yes. Run `blood-scraper read URL` in a terminal or a script.
 
 ## Work on it
 
@@ -161,6 +210,7 @@ blood test
 ```
 
 - [Architecture](docs/ARCHITECTURE.md): the parts and why they are separate
+- [Scraping engines and agent harnesses](docs/AGENT-HARNESS.md): the idea behind the project
 - [Roadmap](docs/ROADMAP.md): what comes next
 - [Build plan](docs/PLAN.md): how it becomes an agentic engine
 

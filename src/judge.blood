@@ -54,6 +54,20 @@ priv fn says_missing(title: str) -> bool {
     false
 }
 
+/// Consent vocabulary also appears on ordinary policy pages. Look for a
+/// condition on access or an explicit accept-or-leave choice on a short page.
+priv fn consent_gate(title: str, text: str) -> bool {
+    let subject = has_any(text, ["cookie", "consent", "privacy choices", "privacy settings", "privacy preferences"])
+        || has_any(title, ["cookie", "consent", "privacy choices", "privacy settings", "privacy preferences"])
+    if !subject { return false }
+    if has_any(text, ["must accept cookies", "must consent", "accept cookies to", "agree to continue"]) { return true }
+    let decision = has_any(text, ["accept all", "accept cookies", "give consent", "your consent", "agree to"])
+    if (decision || text.contains("access to"))
+        && has_any(text, ["cookies required", "consent required", "requires consent", "consent is required"]) { return true }
+    // A banner on a short article uses the same words, but the article is there too.
+    decision && text.len() < 300 && has_any(text, ["to continue", "before you", "to access", "to open", "to view", "or leave", "to proceed"])
+}
+
 /// Judge a parsed page. `rendered` is true when a browser already ran its scripts.
 pub fn judge_page(s: Signals, rendered: bool) -> Judgement {
     if s.bad_encoding && !rendered { return says(.Partial, "unknown text encoding") }
@@ -67,6 +81,7 @@ pub fn judge_page(s: Signals, rendered: bool) -> Judgement {
     }
     if says_missing(title) { return says(.NotFound, "the title says the page is missing") }
     if s.password { return says(.LoginWall, "a password field and little else") }
+    if consent_gate(title, text) { return says(.ConsentWall, "the page requires consent before showing its content") }
     if rendered {
         if size == 0 { return says(.Partial, "still empty after the browser ran it") }
         // The same evidence that sent the page to a browser is still there.

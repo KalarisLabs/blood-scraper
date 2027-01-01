@@ -12,6 +12,8 @@ priv struct Region {
     hidden: bool = false
     inert: bool = false
     boilerplate: bool = false
+    // Inside a menu, footer or sidebar. This never removes text by itself, because such labels can mislead.
+    in_chrome: bool = false
     discussion: bool = false
     in_main: bool = false
     in_article: bool = false
@@ -25,11 +27,20 @@ priv struct Region {
     row: u64 = 0
     anchor: u64 = 0
     structural: bool = false
+    duplicate: bool = false
+    controls: bool = false
+    item: bool = false
+    in_item: bool = false
 }
 
 priv struct Selection {
     regions: Vec<Region>
     kind: PageType = .Other
+    focus: u64 = 0
+    headline: u64 = 0
+    // Prose, code and data tables inside menus, footers and sidebars.
+    chrome_prose: u64 = 0
+    chrome_landmarks: u64 = 0
     main: u64 = 0
     article: u64 = 0
     title: str = ""
@@ -56,12 +67,29 @@ priv fn noncontent(tag: str) -> bool {
 }
 
 priv fn chrome(tag: str, labels: [str], role: str) -> bool {
+    for label in labels {
+        if label.ends_with("-menu") || label.ends_with("-toolbar") || label.ends_with("-portlet")
+            || label.ends_with("-editsection") || label.ends_with("-navigation") || label.ends_with("-sidebar") { return true }
+    }
     tag == "nav" || tag == "menu" || tag == "footer" || tag == "button"
         || role == "navigation" || role == "banner" || role == "contentinfo" || role == "search"
         || matches_label(labels, ["nav", "navbar", "navigation", "menu", "site-header", "site-footer", "sidebar",
             "breadcrumbs", "breadcrumb", "toc", "table-of-contents", "related", "advertisement", "cookie-banner",
-            "headerlink", "article-footer", "mw-editsection", "mw-portlet", "catlinks", "printfooter",
-            "vector-page-toolbar", "pagetop", "yclinks", "votelinks"])
+            "headerlink", "article-footer", "catlinks", "printfooter",
+            "pagetop", "votelinks"])
+}
+
+/// Whether a word of a label names a control, as in `post-share-bar` or `site_breadcrumb`.
+priv fn control_part(labels: [str]) -> bool {
+    for label in labels {
+        for part in label.replace("_", "-").split("-") {
+            match part {
+                "share" | "sharing" | "social" | "breadcrumb" | "breadcrumbs" | "login" | "signin" | "pagination" | "cookie" | "newsletter" => return true,
+                _ => {},
+            }
+        }
+    }
+    false
 }
 
 priv fn app_root(tree: dom.Tree, id: u64) -> bool {
@@ -74,6 +102,7 @@ priv fn app_root(tree: dom.Tree, id: u64) -> bool {
 priv fn analyse(tree: dom.Tree) -> Selection {
     let nodes = tree.nodes()
     let plan = Selection { regions: Vec.filled(nodes.len(), Region {}) }
+    let facts = Vec.filled(nodes.len(), Evidence {})
     let articles: u64 = 0
     let cards: u64 = 0
     let forum = false
@@ -83,8 +112,9 @@ priv fn analyse(tree: dom.Tree) -> Selection {
         let parent = plan.regions[id].parent
         let above = plan.regions[parent]
         let r = Region { parent, end: id + 1, hidden: above.hidden, inert: above.inert,
-            boilerplate: above.boilerplate, discussion: above.discussion, in_main: above.in_main,
-            in_article: above.in_article, table: above.table, row: above.row, anchor: above.anchor }
+            discussion: above.discussion, in_main: above.in_main,
+            in_article: above.in_article, table: above.table, row: above.row, anchor: above.anchor,
+            in_chrome: above.in_chrome }
         let tag = nodes[id].tag
         if nodes[id].kind is .Element {
             if !r.hidden && hidden_element(tree, id) {
@@ -99,18 +129,28 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                 r.signature = above.signature || (tag == "dt" && matches_label(labels, ["sig", "sig-object"]))
                 let role = attr_value(tree, id, "role")
                 let schema = attr_value(tree, id, "itemtype")
-                let comment = matches_label(labels, ["comments", "comment", "comment-body", "comment-tree", "comment-list", "commtext", "comtr", "reply", "replies", "discussion", "forum", "thread", "post-body"]) || schema.ends_with("/Comment") || schema.ends_with("/DiscussionForumPosting")
+                let comment = matches_label(labels, ["comments", "comment", "comment-body", "comment-tree", "comment-list", "comment-text", "comment-row", "reply", "replies", "discussion", "forum", "thread", "post-body", "postbody", "forum-post"]) || schema.ends_with("/Comment") || schema.ends_with("/DiscussionForumPosting")
                 r.discussion = r.discussion || comment
                 r.in_main = r.in_main || tag == "main" || role == "main"
                 r.in_article = r.in_article || tag == "article" || role == "article"
-                r.boilerplate = r.boilerplate || chrome(tag, labels, role)
-                    || (tag == "header" && !r.in_article && !r.in_main && !r.discussion && tree.find_first(id, "h1").is_none())
+                facts[id].hint = content_hint(tag, role, labels)
+                r.controls = matches_label(labels, [
+                    "share", "share-buttons", "share-links", "social-share", "social-links", "sharing",
+                    "login", "sign-in", "signin", "signup", "login-form", "register", "newsletter",
+                    "recommendations", "related-posts", "related-articles", "related-links", "popular-posts",
+                    "pagination", "pager", "toolbar", "topbar", "footer", "sitemap", "tag-cloud",
+                ]) || control_part(labels)
+                r.item = matches_label(labels, ["card", "product-card", "product-item", "productgriditem",
+                    "product-grid-item", "result", "search-result", "submission", "listing-item"])
+                r.in_item = r.item || above.in_item
+                r.boilerplate = chrome(tag, labels, role)
+                    || (tag == "header" && !r.in_article && !r.in_main && !r.discussion)
                     || (tag == "aside" && !r.discussion && !r.in_article && !r.in_main)
                 if tag == "a" && tree.has_attr(id, "href") { r.anchor = id }
                 if tag == "table" {
                     r.table = id
                     r.row = 0
-                    r.layout = role == "presentation" || matches_label(labels, ["hnmain", "itemlist", "comment-tree"])
+                    r.layout = role == "presentation" || matches_label(labels, ["itemlist", "comment-tree"])
                     if above.table != 0 { plan.regions[above.table].layout = true }
                 }
                 if tag == "tr" { r.row = id }
@@ -119,42 +159,31 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                     plan.regions[r.table].cells = std.num.max(plan.regions[r.table].cells, plan.regions[r.row].cells)
                 }
                 // A repeating story/comment row is a listing laid out with a table.
-                if tag == "tr" && r.table != 0 && matches_label(labels, ["athing", "comtr"]) { plan.regions[r.table].layout = true }
+                if tag == "tr" && r.table != 0 && (r.item || r.discussion) { plan.regions[r.table].layout = true }
                 if r.table != 0 && (tag == "pre" || ((tag == "td" || tag == "th")
                     && (span_value(tree, id, "colspan") != 1 || span_value(tree, id, "rowspan") != 1))) {
                     plan.regions[r.table].needs_html = true
                 }
-                if !r.boilerplate {
+                r.in_chrome = r.in_chrome || (r.boilerplate && tag != "body" && tag != "html")
+                if !r.in_chrome {
                     forum = forum || comment
                     if r.in_article && !above.in_article { articles += 1 }
-                    if matches_label(labels, ["card", "product-card", "result", "search-result", "athing", "listing-item"]) { cards += 1 }
+                    if r.item { cards += 1 }
                     docs = docs || tag == "pre" || matches_label(labels, ["docs", "documentation", "doc-body"]) || schema.ends_with("/TechArticle")
-                    product = product || schema.ends_with("/Product") || matches_label(labels, ["product", "product-detail", "product-price"]) || tree.attr(id, "itemprop") == .Some("price")
+                    product = product || schema.ends_with("/Product") || matches_label(labels, ["product", "product-detail", "product-price", "product-info", "product-description", "price"]) || tree.attr(id, "itemprop") == .Some("price")
                 }
             }
         }
-        if !r.hidden && !r.inert && !r.boilerplate { r.visible = nodes[id].text.trim().len() }
+        if !r.hidden && !r.inert { r.visible = nodes[id].text.trim().len() }
         plan.regions[id] = r
         for kid in tree.children(id) { plan.regions[kid].parent = id }
     }
 
-    let i = nodes.len()
-    while i > 1 {
-        i -= 1
-        let r = plan.regions[i]
-        let p = r.parent
-        plan.regions[p].end = std.num.max(plan.regions[p].end, r.end)
-        plan.regions[p].visible += r.visible
-        // One column holds a page together; it does not relate values.
-        if nodes[i].tag == "table" && r.cells <= 1 { plan.regions[i].layout = true }
-        if r.structural || boundary(nodes[i].tag) { plan.regions[p].structural = true }
-        if r.visible > 0 {
-            if r.in_main && !plan.regions[p].in_main { plan.main = i }
-            if r.in_article && !plan.regions[p].in_article { plan.article = i }
-        }
-    }
+    aggregate(tree, mut plan, mut facts)
     plan.kind = if forum { .Forum } else if articles > 1 || cards > 1 { .Listing } else if product { .Product }
-        else if docs { .Docs } else if plan.article != 0 { .Article } else { .Other }
+        else if docs { .Docs } else if articles > 0 { .Article } else { .Other }
+    choose_content(tree, mut plan, facts)
+    prune(tree, mut plan, facts)
     plan
 }
 
@@ -172,8 +201,7 @@ priv fn selected(plan: Selection, id: u64) -> bool {
     match plan.kind {
         .Forum => plan.main == 0 || r.in_main || r.in_article || r.discussion,
         .Listing | .Product => true,
-        .Docs => plan.main == 0 || r.in_main,
-        .Article => r.in_article || (plan.main != 0 && r.in_main),
-        .Other => plan.main == 0 || r.in_main,
+        .Docs | .Article | .Other => (id >= plan.focus && id < plan.regions[plan.focus].end)
+            || (plan.headline != 0 && id >= plan.headline && id < plan.regions[plan.headline].end),
     }
 }

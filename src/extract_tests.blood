@@ -183,3 +183,114 @@ test "quote, headings and code stay separate even in malformed containers" {
     assert d.blocks[3].markdown == "> three"
     assert d.blocks[4].trail == "Top"
 }
+
+test "layout hints do not discard the only substantial prose" {
+    let article = std.text.repeat("A full sentence with some detail and a second clause, to establish what the article covers. ", 4)
+    let d = fixture("<body class=sidebar><div id=menu><h1>Topic</h1><p>$article</p></div></body>")?
+    assert d.markdown().contains(article.trim())
+    assert d.blocks[1].trail == "Topic"
+}
+
+test "main is a hint and a narrow winning article widens to include its siblings" {
+    let prose = std.text.repeat("A paragraph with supporting evidence and enough context to matter. ", 4)
+    let d = fixture("<body><main>short</main><div><article>$prose</article><section>Further details. $prose</section></div></body>")?
+    assert d.markdown().contains("Further details.")
+    assert d.markdown().contains(prose.trim())
+}
+
+test "prose beats a larger link farm but menu URLs remain discoverable" {
+    let links = std.text.repeat("<a href='/item'>Headline in the directory</a>", 30)
+    let d = fixture("<body><div>$links</div><h1>Heading</h1><div><p>First line. There is quite a bit of prose to read.</p><p>Second line. More detail about the same subject.</p></div></body>")?
+    assert d.links.len() == 30
+    assert d.links[0].block.is_none()
+    assert d.markdown().starts_with("# Heading")
+    assert d.markdown().contains("Second line")
+}
+
+test "repeated product cards survive an introduction with more prose" {
+    let intro = std.text.repeat("The collection includes models from several years, in a variety of styles. ", 4)
+    let d = fixture("<body><div class=productGrid><div class=productGridItem><a href='/a'>First</a></div><div class=productGridItem><a href='/b'>Last</a></div></div><div><p>$intro</p></div></body>")?
+    assert d.markdown().contains("First")
+    assert d.markdown().contains("Last")
+    assert d.links[1].block.is_some()
+}
+
+test "pruning accounts separately for duplicate headlines and related links" {
+    let body = std.text.repeat("This is the body of a useful article, with multiple sentences. ", 4)
+    let links = std.text.repeat("<a href='/news'>Latest story</a>", 5)
+    let d = fixture("<article><h1>Topic</h1><h1>Topic</h1><p>$body</p><div class=share>Share this</div><ul>$links</ul></article>")?
+    assert d.markdown() == "# Topic\n\n${body.trim()}"
+    assert d.dropped[0].reason == .Duplicate
+    assert d.dropped[1].reason == .Boilerplate
+    assert d.links.len() == 5
+    assert d.links[0].block.is_none()
+}
+
+test "links alone are not grounds for pruning a directory or discussion" {
+    let links = std.text.repeat("<li><a href='/entry'>Reference</a></li>", 8)
+    let directory = fixture("<main><ul>$links</ul></main>")?
+    assert directory.links[7].block == .Some(0)
+    let text = std.text.repeat("Different readers share links on this topic. ", 5)
+    let forum = fixture("<main><p>$text</p></main><div class=comments><ul>$links</ul></div>")?
+    assert forum.links[7].block == .Some(1)
+}
+
+test "full document retains metadata separately from a substantial article reading" {
+    let prose = std.text.repeat("The visible report includes facts and context. ", 32)
+    let markup = "<script type='application/ld+json'>{\"name\":\"publisher metadata\"}</script>"
+    let page = extract(std.bytes.of_str("$markup<article><p>$prose</p></article>"), "https://fixture.example/")?
+    assert page.markdown == prose.trim()
+    assert page.doc.blocks[1].kind == .Data
+    assert page.doc.markdown().contains("publisher metadata")
+    let thin = extract(std.bytes.of_str("$markup<p>short</p>"), "https://fixture.example/")?
+    assert thin.markdown.contains("publisher metadata")
+}
+
+test "short clutter around an article goes, and its text and sources stay" {
+    let prose = "<p>The harbour wall was rebuilt after the storm, and the town paid for the stone itself.</p>"
+    let html = "<body><div><div>Loading player</div><div class='post_share-bar'>Send this on</div><h1>The harbour wall</h1><p>By A. Writer</p>$prose$prose$prose<p>Short end.</p><div><a href='/a'>Other story</a></div></div></body>"
+    let md = extract_document(std.bytes.of_str(html), "https://example.com/")?.markdown()
+    assert !md.contains("Loading player") && !md.contains("Send this on") && !md.contains("Other story")
+    assert md.contains("# The harbour wall") && md.contains("By A. Writer") && md.contains("Short end.")
+}
+
+test "text above a headline stays when it is part of the article" {
+    let prose = "<p>The harbour wall was rebuilt after the storm, and the town paid for the stone itself.</p>"
+    let md = extract_document(std.bytes.of_str("<body><div>$prose$prose<h1>The harbour wall</h1>$prose</div></body>"), "https://example.com/")?.markdown()
+    assert md.split("rebuilt").len() == 4
+}
+
+test "cards inside a menu or a related box do not turn an article into a listing" {
+    let prose = "<p>The harbour wall was rebuilt after the storm, and the town paid for the stone itself.</p>"
+    let html = "<body><div class=related><div class=card><a href='/a'>One</a></div><div class=card><a href='/b'>Two</a></div></div><div><div>Loading player</div><h1>The harbour wall</h1>$prose$prose$prose</div></body>"
+    let md = extract_document(std.bytes.of_str(html), "https://example.com/")?.markdown()
+    assert md.starts_with("# The harbour wall") && !md.contains("One")
+}
+
+priv const WALL: str = "<p>The harbour wall was rebuilt after the storm, and the town paid for the stone itself.</p>"
+
+test "an article keeps a last paragraph that is only a link, and a last table of links" {
+    let md = fixture("<article><h1>The harbour wall</h1>$WALL$WALL$WALL<p><a href='/full'>Read the full report</a></p></article>")?.markdown()
+    assert md.contains("[Read the full report](")
+    let rows = "<tr><th>Name</th><th>Page</th></tr><tr><td><a href='/a'>North pier</a></td><td><a href='/b'>Map</a></td></tr>"
+    let table = fixture("<article><h1>The harbour wall</h1>$WALL$WALL$WALL<table>$rows</table></article>")?.markdown()
+    assert table.contains("North pier") && table.contains("Map")
+}
+
+test "code and tables above a headline stay whole" {
+    let md = fixture("<body><div><pre><span>make wall</span></pre><h1>The harbour wall</h1>$WALL$WALL$WALL</div></body>")?.markdown()
+    assert md.contains("make wall")
+}
+
+test "a site name is not a headline when the article has its own" {
+    let md = fixture("<body><header><h1>Coast Daily</h1></header><div><h1>The harbour wall</h1>$WALL$WALL$WALL</div></body>")?.markdown()
+    assert md.starts_with("# The harbour wall") && !md.contains("Coast Daily")
+    let only = fixture("<body><header><h1>The harbour wall</h1></header><div>$WALL$WALL$WALL</div></body>")?.markdown()
+    assert only.starts_with("# The harbour wall")
+}
+
+test "a table in a sidebar does not pull the column beside the article in" {
+    let aside = "<aside><table><tr><th>Mon</th><th>Tue</th></tr><tr><td>1</td><td>2</td></tr></table></aside>"
+    let md = fixture("<body><div><div><h1>The harbour wall</h1>$WALL$WALL$WALL</div><div>Rain until noon, then wind. <a href='/w'>See the full weather report for the coast and all of the islands</a></div>$aside</div></body>")?.markdown()
+    assert md.contains("rebuilt") && !md.contains("Rain until noon")
+}

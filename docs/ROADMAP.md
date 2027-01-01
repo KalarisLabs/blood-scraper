@@ -4,7 +4,9 @@ Each release ships when it passes its test, not on a date. [PLAN.md](PLAN.md) li
 
 ## What works now
 
-The preview reads up to 10 URLs, judges them, and uses an installed browser when it must. It installs from source. It has not met the 0.1 test below, because nobody has scored its extraction or its verdicts.
+The preview reads up to 10 URLs, judges them, and uses an installed browser when it must. It also crawls sites. It installs from source, and CI tests it on macOS and Linux.
+
+It meets part of the 0.1 test below. It beats Trafilatura overall and on code and tables, and marks 1 of 24 unusable pages `ok`. It raises too many false alarms: 4 of 16 good pages, all in old text encodings. `show`, release builds, and the plugin are missing.
 
 ## What we can ship
 
