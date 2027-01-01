@@ -33,6 +33,13 @@ jobs:
           "$HOME/.local/bin/blood-scraper" read https://example.com
           ./install.sh --uninstall
           test ! -e "$HOME/.local/bin/blood-scraper"
+      - name: Install the published release, as the README says
+        run: |
+          # The hashes are empty between a version change and its release.
+          grep -q '^sha256_linux_x86_64=.' install.sh || exit 0
+          sh < install.sh
+          "$HOME/.local/bin/blood-scraper" read https://example.com
+          sh -s -- --uninstall < install.sh
       - name: Render a page in the installed browser
         run: |
           (cd src && blood build --release)

@@ -9,9 +9,9 @@ set -eu
 
 version=0.1.0
 # The release files must match these. They are part of the repository, so a changed release does not install.
-sha256_macos_arm64=
-sha256_linux_x86_64=
-sha256_linux_arm64=
+sha256_macos_arm64=e834929cdecd6b2367631c5e32611de0b92c03f5ce976c29bced743fa3a77b87
+sha256_linux_x86_64=00da1b6172af29f9a2f64459468573ce368c79741501ce20f03bfdbd4f90c485
+sha256_linux_arm64=6d568f957fd7217e12331cd5a892f3ae4a3d9683bff158b0782e78b1a643cd82
 
 bin="$HOME/.local/bin/blood-scraper"
 skill=web-research-scrape
