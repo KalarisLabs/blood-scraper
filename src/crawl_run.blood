@@ -416,7 +416,7 @@ priv fn crawl_alone(plan: CrawlPlan, setups: [Setup]) -> CrawlReport
     let all = load_rows(plan.dir) catch { _ => fail .Save { reason: cannot_save } }
     let map_note = std.sys.Fs.read_text(std.path.join(plan.dir, MAPPED)) ?? ""
     // Only a robots.txt that cannot be read leaves the sitemap for later.
-    if stopped == .Empty && map_note.is_empty() { stopped = .Closed }
+    if map_note.is_empty() && crawl.frontier().queued_count() == 0 { stopped = .Closed }
     CrawlReport {
         stopped: stopped, resumed: began, rows: finished_rows(crawl, all), refused: refused, queued: crawl.frontier().queued_count(),
         deep: crawl.frontier().deep || map_note.contains("deep"), full: crawl.frontier().full || map_note.contains("full"), unread: map_note.contains("unread"),

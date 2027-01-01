@@ -352,6 +352,10 @@ test "a crawl that could not ask for the sitemap does not claim to be complete" 
             let r = run_here(plan_of("", 50))?
             assert r.stopped == .Closed
             assert !report_crawl(plan_of("", 50), r, 10_000).contains("every page")
+            // The same at the page limit.
+            let full = run_here(plan_of("", 1))?
+            assert full.stopped == .Closed && full.queued == 0
+            assert !report_crawl(plan_of("", 1), full, 10_000).contains("every page")
         }
     }
 }

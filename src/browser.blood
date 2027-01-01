@@ -238,8 +238,9 @@ priv fn browser_args(profile: str, test_port: Option<u64>) -> Vec<str> {
         "--proxy-bypass-list=<-loopback>",
         "--disable-quic",
         "--block-new-web-contents",
-        // Otherwise a killed Chrome leaves a copy of itself in the macOS temporary directory.
-        "--disable-features=MacAppCodeSignClone",
+        // Without the first, a killed Chrome leaves a copy of itself in the macOS temporary directory. The second
+        // gives a sandboxed `srcdoc` frame its own process, where its code can run before our script arrives.
+        "--disable-features=MacAppCodeSignClone,IsolateSandboxedIframes",
         "--disable-gpu",
         "--disable-extensions",
         "--disable-background-networking",
