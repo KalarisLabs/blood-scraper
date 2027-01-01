@@ -29,7 +29,7 @@ jobs:
       - name: Install from this checkout, use it and remove it
         run: |
           mkdir -p "$HOME/.claude"
-          ./install.sh
+          ./install.sh --build
           "$HOME/.local/bin/blood-scraper" read https://example.com
           ./install.sh --uninstall
           test ! -e "$HOME/.local/bin/blood-scraper"

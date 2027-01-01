@@ -1,0 +1,101 @@
+name: Release
+# A tag publishes a release. A pull request that changes this file or the installer builds and tests the same files.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [.github/workflows/release.yml, install.sh, licenses/**]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, system: macos-arm64 }
+          # The oldest runners, because a binary needs at least the glibc it was built with.
+          - { os: ubuntu-22.04, system: linux-x86_64 }
+          - { os: ubuntu-22.04-arm, system: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood test
+        working-directory: src
+      - name: Build and pack
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          # The default needs AVX2, which older x86 machines do not have.
+          [ "$SYSTEM" != linux-x86_64 ] || export BLOOD_CPU=generic
+          (cd src && blood build --release)
+          version=$(sed -n 's/^version=//p' install.sh)
+          test "$(src/blood_scraper version)" = "blood-scraper $version"
+          case "$GITHUB_REF" in refs/tags/*) test "$GITHUB_REF" = "refs/tags/v$version" ;; esac
+          mkdir pack out
+          cp src/blood_scraper pack/blood-scraper
+          cp skills/web-research-scrape/SKILL.md LICENSE pack/
+          {
+            echo "blood-scraper contains the software below."
+            for f in src/dom/LICENSE licenses/aws-lc.txt "$HOME/.blood/default/LICENSE" \
+              "$HOME/.blood/default/UNICODE-LICENSE.txt" "$HOME/.blood/default/THIRD-PARTY-NOTICES.md"; do
+              printf '\n\n==== %s ====\n\n' "${f#"$HOME"/.blood/default/}"
+              cat "$f"
+            done
+          } > pack/THIRD-PARTY-NOTICES.txt
+          tar -czf "out/blood-scraper-$version-$SYSTEM.tar.gz" -C pack blood-scraper SKILL.md LICENSE THIRD-PARTY-NOTICES.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.system }}
+          path: out/
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [linux-x86_64, linux-arm64]
+        image: ["ubuntu:22.04", "debian:12", "fedora:latest"]
+    runs-on: ${{ matrix.system == 'linux-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.system }}
+      - name: Read a page on a system without Blood
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          tar -xzf ./*.tar.gz
+          docker run --rm -v "$PWD:/w" "$IMAGE" sh -c '
+            if command -v apt-get >/dev/null; then apt-get update -qq && apt-get install -yqq curl ca-certificates >/dev/null; fi
+            /w/blood-scraper doctor && /w/blood-scraper read https://quotes.toscrape.com/' | tee page.txt
+          grep -q "verdict: ok" page.txt
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: try
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - run: sha256sum ./*.tar.gz | sed 's# \./# #' | tee SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "*.tar.gz"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" ./*.tar.gz SHA256SUMS.txt --verify-tag --title "blood-scraper ${TAG#v}" --generate-notes
