@@ -183,3 +183,65 @@ test "quote, headings and code stay separate even in malformed containers" {
     assert d.blocks[3].markdown == "> three"
     assert d.blocks[4].trail == "Top"
 }
+
+test "layout hints do not discard the only substantial prose" {
+    let article = std.text.repeat("A full sentence with some detail and a second clause, to establish what the article covers. ", 4)
+    let d = fixture("<body class=sidebar><div id=menu><h1>Topic</h1><p>$article</p></div></body>")?
+    assert d.markdown().contains(article.trim())
+    assert d.blocks[1].trail == "Topic"
+}
+
+test "main is a hint and a narrow winning article widens to include its siblings" {
+    let prose = std.text.repeat("A paragraph with supporting evidence and enough context to matter. ", 4)
+    let d = fixture("<body><main>short</main><div><article>$prose</article><section>Further details. $prose</section></div></body>")?
+    assert d.markdown().contains("Further details.")
+    assert d.markdown().contains(prose.trim())
+}
+
+test "prose beats a larger link farm but menu URLs remain discoverable" {
+    let links = std.text.repeat("<a href='/item'>Headline in the directory</a>", 30)
+    let d = fixture("<body><div>$links</div><h1>Heading</h1><div><p>First line. There is quite a bit of prose to read.</p><p>Second line. More detail about the same subject.</p></div></body>")?
+    assert d.links.len() == 30
+    assert d.links[0].block.is_none()
+    assert d.markdown().starts_with("# Heading")
+    assert d.markdown().contains("Second line")
+}
+
+test "repeated product cards survive an introduction with more prose" {
+    let intro = std.text.repeat("The collection includes models from several years, in a variety of styles. ", 4)
+    let d = fixture("<body><div class=productGrid><div class=productGridItem><a href='/a'>First</a></div><div class=productGridItem><a href='/b'>Last</a></div></div><div><p>$intro</p></div></body>")?
+    assert d.markdown().contains("First")
+    assert d.markdown().contains("Last")
+    assert d.links[1].block.is_some()
+}
+
+test "pruning accounts separately for duplicate headlines and related links" {
+    let body = std.text.repeat("This is the body of a useful article, with multiple sentences. ", 4)
+    let links = std.text.repeat("<a href='/news'>Latest story</a>", 5)
+    let d = fixture("<article><h1>Topic</h1><h1>Topic</h1><p>$body</p><div class=share>Share this</div><ul>$links</ul></article>")?
+    assert d.markdown() == "# Topic\n\n${body.trim()}"
+    assert d.dropped[0].reason == .Duplicate
+    assert d.dropped[1].reason == .Boilerplate
+    assert d.links.len() == 5
+    assert d.links[0].block.is_none()
+}
+
+test "links alone are not grounds for pruning a directory or discussion" {
+    let links = std.text.repeat("<li><a href='/entry'>Reference</a></li>", 8)
+    let directory = fixture("<main><ul>$links</ul></main>")?
+    assert directory.links[7].block == .Some(0)
+    let text = std.text.repeat("Different readers share links on this topic. ", 5)
+    let forum = fixture("<main><p>$text</p></main><div class=comments><ul>$links</ul></div>")?
+    assert forum.links[7].block == .Some(1)
+}
+
+test "full document retains metadata separately from a substantial article reading" {
+    let prose = std.text.repeat("The visible report includes facts and context. ", 32)
+    let markup = "<script type='application/ld+json'>{\"name\":\"publisher metadata\"}</script>"
+    let page = extract(std.bytes.of_str("$markup<article><p>$prose</p></article>"), "https://fixture.example/")?
+    assert page.markdown == prose.trim()
+    assert page.doc.blocks[1].kind == .Data
+    assert page.doc.markdown().contains("publisher metadata")
+    let thin = extract(std.bytes.of_str("$markup<p>short</p>"), "https://fixture.example/")?
+    assert thin.markdown.contains("publisher metadata")
+}

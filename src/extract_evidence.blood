@@ -1,0 +1,171 @@
+/// Region evidence is accumulated once, in reverse arena order. Prose is
+/// unlinked text in substantial runs or paragraphs. Menus can be very long
+/// without contributing much prose.
+namespace blood_scraper
+
+@derive(Copy)
+priv struct Evidence {
+    links: u64 = 0
+    linked: u64 = 0
+    prose: u64 = 0
+    stops: u64 = 0
+    paragraphs: u64 = 0
+    landmarks: u64 = 0
+    headline: bool = false
+    hint: u64 = 100
+}
+
+priv fn content_hint(tag: str, role: str, labels: [str]) -> u64 {
+    if tag == "article" || role == "article" || matches_label(labels, [
+        "article-body", "article-content", "articlebody", "entry-content", "post-content",
+        "post-body", "story-body", "story-content", "main-content", "content-body",
+    ]) { return 135 }
+    if tag == "main" || role == "main" || matches_label(labels, ["main", "content", "article", "post", "story"]) { return 115 }
+    100
+}
+
+priv fn punctuation(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() {
+        let code: u32 = c
+        if code == '.' || code == '!' || code == '?' || code == ',' || code == 0x3002
+            || code == 0xff01 || code == 0xff1f || code == 0xff0c || code == 0x061f { n += 1 }
+    }
+    n
+}
+
+priv fn candidate(tag: str) -> bool {
+    match tag {
+        "main" | "article" | "div" | "section" | "body" | "td" | "header" | "aside" => true,
+        _ => false,
+    }
+}
+
+priv fn region_score(r: Region, e: Evidence) -> u64 {
+    if r.visible == 0 { return 0 }
+    let plain = r.visible - e.linked
+    let density = plain * 100 / r.visible
+    let mass = plain / 5 + e.prose + e.paragraphs * 50 + std.num.min(e.stops * 12, plain)
+    // A wrapper earns the same evidence as its children, but is penalized
+    // for navigation links, especially short repeated link labels.
+    mass * e.hint * (density + 10) * (density + 10) / (100 + std.num.min(e.links, 100))
+}
+
+priv fn aggregate(tree: dom.Tree, mut plan: Selection, mut facts: Vec<Evidence>) {
+    let nodes = tree.nodes()
+    let i = nodes.len()
+    while i > 1 {
+        i -= 1
+        let r = plan.regions[i]
+        let p = r.parent
+        let tag = nodes[i].tag
+        plan.regions[p].end = std.num.max(plan.regions[p].end, r.end)
+        plan.regions[p].visible += r.visible
+        if r.structural || boundary(tag) { plan.regions[p].structural = true }
+        if tag == "table" && r.cells <= 1 { plan.regions[i].layout = true }
+        if r.visible == 0 { continue }
+        let e = facts[i]
+        if nodes[i].kind is .Text {
+            if r.anchor != 0 { e.linked = r.visible }
+            else {
+                e.stops = punctuation(nodes[i].text)
+                if r.visible >= 48 || (r.visible >= 20 && e.stops > 0) { e.prose = r.visible }
+            }
+        }
+        if tag == "h1" { e.headline = true }
+        if tag == "a" && r.anchor == i { e.links = 1 }
+        if tag == "p" && r.visible - e.linked >= 32 {
+            e.paragraphs += 1
+            e.prose = r.visible - e.linked
+        }
+        if tag == "pre" || (tag == "table" && !plan.regions[i].layout) { e.landmarks += 1 }
+        facts[i] = e
+        facts[p].prose += e.prose
+        facts[p].links += e.links
+        facts[p].linked += e.linked
+        facts[p].paragraphs += e.paragraphs
+        facts[p].stops += e.stops
+        facts[p].landmarks += e.landmarks
+        if e.headline { facts[p].headline = true }
+    }
+}
+
+priv fn choose_content(tree: dom.Tree, mut plan: Selection, facts: [Evidence]) {
+    let nodes = tree.nodes()
+    let best: u64 = 0
+    let score: u64 = 0
+    for id in 1..nodes.len() {
+        let r = plan.regions[id]
+        let tag = nodes[id].tag
+        let e = facts[id]
+        // A misleading wrapper class must not erase the article. In particular
+        // a layout class on the body often describes a sibling column.
+        let substantial = e.prose >= 200 && e.prose * 3 >= facts[0].prose
+        plan.regions[id].boilerplate = plan.regions[r.parent].boilerplate
+            || (r.boilerplate && !(tag == "header" && e.headline) && !substantial && tag != "body" && tag != "html")
+        if plan.regions[id].boilerplate || r.visible == 0 { continue }
+        if r.in_main && !plan.regions[r.parent].in_main { plan.main = id }
+        if r.in_article && !plan.regions[r.parent].in_article { plan.article = id }
+        if !candidate(tag) || (tag == "td" && !layout_cell(tag, plan, id)) { continue }
+        let value = region_score(r, e)
+        if value > score {
+            best = id
+            score = value
+        }
+    }
+    if plan.kind == .Forum || plan.kind == .Listing || plan.kind == .Product { return }
+    if facts[0].prose < 80 {
+        best = if plan.main != 0 { plan.main } else { plan.article }
+    }
+    // Widen until most prose and all code and data tables are in range.
+    while best > 0 && (facts[best].prose * 10 < facts[0].prose * 7 || facts[best].landmarks < facts[0].landmarks) {
+        best = plan.regions[best].parent
+    }
+    plan.focus = best
+    // The headline often precedes a separate body container.
+    for id in 1..best {
+        if nodes[id].tag == "h1" && !plan.regions[id].boilerplate && facts[id].linked == 0 && plan.regions[id].visible > 0 {
+            plan.headline = id
+        }
+    }
+}
+
+// Remove link clusters only with evidence of prose elsewhere. A list of
+// destinations may itself be the answer on an index, a listing or a forum.
+priv fn link_cluster(tag: str, r: Region, e: Evidence, plan: Selection) -> bool {
+    if r.in_article && tag == "article" { return false }
+    if r.item || r.discussion || e.landmarks > 0 || e.headline || r.table != 0 { return false }
+    if plan.kind == .Listing || plan.kind == .Forum || plan.kind == .Docs { return false }
+    if !(tag == "ul" || tag == "ol" || tag == "div" || tag == "section" || tag == "aside" || tag == "header") { return false }
+    e.links >= 4 && e.linked * 100 >= r.visible * 55 && e.prose < 100
+}
+
+priv fn prune(tree: dom.Tree, mut plan: Selection, facts: [Evidence]) {
+    let nodes = tree.nodes()
+    let headline = ""
+    for id in 1..nodes.len() {
+        let r = plan.regions[id]
+        let parent = plan.regions[r.parent]
+        let tag = nodes[id].tag
+        let e = facts[id]
+        if parent.boilerplate {
+            plan.regions[id].boilerplate = true
+            plan.regions[id].duplicate = parent.duplicate
+            continue
+        }
+        if !selected(plan, id) || r.visible == 0 { continue }
+        let auxiliary = r.controls && !r.discussion && !r.item && e.prose < 180 && e.landmarks == 0
+        if facts[0].prose >= 80 && (auxiliary || link_cluster(tag, r, e, plan)) {
+            plan.regions[id].boilerplate = true
+            continue
+        }
+        // Compare leaf headings only, so each text run is visited at most once.
+        if tag == "h1" && !r.structural && r.visible < 512 && plan.kind != .Listing && plan.kind != .Forum {
+            let text = std.text.join(std.text.split_whitespace(tree.text_content(id)), " ")
+            if !text.is_empty() && text == headline {
+                plan.regions[id].duplicate = true
+                plan.regions[id].boilerplate = true
+            } else { headline = move text }
+        }
+    }
+}

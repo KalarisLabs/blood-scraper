@@ -25,11 +25,16 @@ priv struct Region {
     row: u64 = 0
     anchor: u64 = 0
     structural: bool = false
+    duplicate: bool = false
+    controls: bool = false
+    item: bool = false
 }
 
 priv struct Selection {
     regions: Vec<Region>
     kind: PageType = .Other
+    focus: u64 = 0
+    headline: u64 = 0
     main: u64 = 0
     article: u64 = 0
     title: str = ""
@@ -74,6 +79,7 @@ priv fn app_root(tree: dom.Tree, id: u64) -> bool {
 priv fn analyse(tree: dom.Tree) -> Selection {
     let nodes = tree.nodes()
     let plan = Selection { regions: Vec.filled(nodes.len(), Region {}) }
+    let facts = Vec.filled(nodes.len(), Evidence {})
     let articles: u64 = 0
     let cards: u64 = 0
     let forum = false
@@ -83,7 +89,7 @@ priv fn analyse(tree: dom.Tree) -> Selection {
         let parent = plan.regions[id].parent
         let above = plan.regions[parent]
         let r = Region { parent, end: id + 1, hidden: above.hidden, inert: above.inert,
-            boilerplate: above.boilerplate, discussion: above.discussion, in_main: above.in_main,
+            discussion: above.discussion, in_main: above.in_main,
             in_article: above.in_article, table: above.table, row: above.row, anchor: above.anchor }
         let tag = nodes[id].tag
         if nodes[id].kind is .Element {
@@ -99,12 +105,21 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                 r.signature = above.signature || (tag == "dt" && matches_label(labels, ["sig", "sig-object"]))
                 let role = attr_value(tree, id, "role")
                 let schema = attr_value(tree, id, "itemtype")
-                let comment = matches_label(labels, ["comments", "comment", "comment-body", "comment-tree", "comment-list", "commtext", "comtr", "reply", "replies", "discussion", "forum", "thread", "post-body"]) || schema.ends_with("/Comment") || schema.ends_with("/DiscussionForumPosting")
+                let comment = matches_label(labels, ["comments", "comment", "comment-body", "comment-tree", "comment-list", "commtext", "comtr", "reply", "replies", "discussion", "forum", "thread", "post-body", "postbody", "forum-post"]) || schema.ends_with("/Comment") || schema.ends_with("/DiscussionForumPosting")
                 r.discussion = r.discussion || comment
                 r.in_main = r.in_main || tag == "main" || role == "main"
                 r.in_article = r.in_article || tag == "article" || role == "article"
-                r.boilerplate = r.boilerplate || chrome(tag, labels, role)
-                    || (tag == "header" && !r.in_article && !r.in_main && !r.discussion && tree.find_first(id, "h1").is_none())
+                facts[id].hint = content_hint(tag, role, labels)
+                r.controls = matches_label(labels, [
+                    "share", "share-buttons", "share-links", "social-share", "social-links", "sharing",
+                    "login", "sign-in", "signin", "signup", "login-form", "register", "newsletter",
+                    "recommendations", "related-posts", "related-articles", "related-links", "popular-posts",
+                    "pagination", "pager", "toolbar", "topbar", "footer", "sitemap", "tag-cloud",
+                ])
+                r.item = matches_label(labels, ["card", "product-card", "product-item", "productgriditem",
+                    "product-grid-item", "result", "search-result", "athing", "listing-item"])
+                r.boilerplate = chrome(tag, labels, role)
+                    || (tag == "header" && !r.in_article && !r.in_main && !r.discussion)
                     || (tag == "aside" && !r.discussion && !r.in_article && !r.in_main)
                 if tag == "a" && tree.has_attr(id, "href") { r.anchor = id }
                 if tag == "table" {
@@ -127,34 +142,22 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                 if !r.boilerplate {
                     forum = forum || comment
                     if r.in_article && !above.in_article { articles += 1 }
-                    if matches_label(labels, ["card", "product-card", "result", "search-result", "athing", "listing-item"]) { cards += 1 }
+                    if r.item { cards += 1 }
                     docs = docs || tag == "pre" || matches_label(labels, ["docs", "documentation", "doc-body"]) || schema.ends_with("/TechArticle")
-                    product = product || schema.ends_with("/Product") || matches_label(labels, ["product", "product-detail", "product-price"]) || tree.attr(id, "itemprop") == .Some("price")
+                    product = product || schema.ends_with("/Product") || matches_label(labels, ["product", "product-detail", "product-price", "product-info", "product-description", "price"]) || tree.attr(id, "itemprop") == .Some("price")
                 }
             }
         }
-        if !r.hidden && !r.inert && !r.boilerplate { r.visible = nodes[id].text.trim().len() }
+        if !r.hidden && !r.inert { r.visible = nodes[id].text.trim().len() }
         plan.regions[id] = r
         for kid in tree.children(id) { plan.regions[kid].parent = id }
     }
 
-    let i = nodes.len()
-    while i > 1 {
-        i -= 1
-        let r = plan.regions[i]
-        let p = r.parent
-        plan.regions[p].end = std.num.max(plan.regions[p].end, r.end)
-        plan.regions[p].visible += r.visible
-        // One column holds a page together; it does not relate values.
-        if nodes[i].tag == "table" && r.cells <= 1 { plan.regions[i].layout = true }
-        if r.structural || boundary(nodes[i].tag) { plan.regions[p].structural = true }
-        if r.visible > 0 {
-            if r.in_main && !plan.regions[p].in_main { plan.main = i }
-            if r.in_article && !plan.regions[p].in_article { plan.article = i }
-        }
-    }
+    aggregate(tree, mut plan, mut facts)
     plan.kind = if forum { .Forum } else if articles > 1 || cards > 1 { .Listing } else if product { .Product }
-        else if docs { .Docs } else if plan.article != 0 { .Article } else { .Other }
+        else if docs { .Docs } else if articles > 0 { .Article } else { .Other }
+    choose_content(tree, mut plan, facts)
+    prune(tree, mut plan, facts)
     plan
 }
 
@@ -172,8 +175,7 @@ priv fn selected(plan: Selection, id: u64) -> bool {
     match plan.kind {
         .Forum => plan.main == 0 || r.in_main || r.in_article || r.discussion,
         .Listing | .Product => true,
-        .Docs => plan.main == 0 || r.in_main,
-        .Article => r.in_article || (plan.main != 0 && r.in_main),
-        .Other => plan.main == 0 || r.in_main,
+        .Docs | .Article | .Other => (id >= plan.focus && id < plan.regions[plan.focus].end)
+            || (plan.headline != 0 && id >= plan.headline && id < plan.regions[plan.headline].end),
     }
 }

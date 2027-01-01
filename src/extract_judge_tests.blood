@@ -1,0 +1,19 @@
+namespace blood_scraper
+
+// Recorded bodies of the two tuning consent fixtures in eval/verdicts.
+test "a consent requirement and an explicit accept-or-leave choice both block reading" {
+    for source in [
+        "<title>Garden catalog</title><main><h1>Cookies required</h1><p>Access to the catalog requires consent to analytics cookies.</p><button>Accept all</button><a href='/exit'>Leave</a></main>",
+        "<title>Rehearsal calendar</title><main><h1>Privacy choices</h1><p>Choose Accept all to open the calendar, or leave this site.</p><button>Accept all</button><a href='/exit'>Leave</a></main>",
+    ] {
+        let page = extract(std.bytes.of_str(source), "https://fixture.example/")?
+        assert judge_page(page.signals, false).verdict == .ConsentWall
+        assert judge_page(page.signals, true).verdict == .ConsentWall
+    }
+}
+
+test "a policy link and a cookie banner do not imply a wall" {
+    let source = "<main><h1>Privacy</h1><p>Learn how we use cookies and manage your privacy choices.</p><button>Accept all</button></main>"
+    let page = extract(std.bytes.of_str(source), "https://fixture.example/")?
+    assert judge_page(page.signals, false).verdict == .Ok
+}
