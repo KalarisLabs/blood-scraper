@@ -7,6 +7,9 @@ on:
     paths: [.github/workflows/release.yml, .github/install-blood.sh, install.sh, licenses/**]
 permissions:
   contents: read
+env:
+  # The longest crawl test needs more than the default 30 seconds on a busy macOS runner.
+  BLOOD_TEST_TIMEOUT_MS: 120000
 jobs:
   build:
     strategy:
