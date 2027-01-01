@@ -291,6 +291,7 @@ test "a sandboxed frame has no WebRTC, even when its code runs at once" {
                 .Err(f) => why.push(f.detail.clone()),
             }
         }
+        // When every try failed, the comparison shows the reasons.
         assert !text.is_empty() || std.text.join(why, "; ") == "loaded"
         assert text.split("rtc-undefined ").len() == 9 && !text.contains("rtc-function")
     }

@@ -31,8 +31,8 @@ WAYS = ("curl", "curl and grep", "curl, tags removed", "blood-scraper, whole pag
 ENCODING = tiktoken.get_encoding("o200k_base")
 
 
-def output(*command):
-    return subprocess.run(command, capture_output=True, timeout=90).stdout.decode("utf-8", "replace")
+def output(*command, check=False):
+    return subprocess.run(command, capture_output=True, timeout=90, check=check).stdout.decode("utf-8", "replace")
 
 
 def flat(text):
@@ -41,13 +41,16 @@ def flat(text):
 
 def measure(tool, case):
     url, query, answer = case
-    page = output("curl", "-sL", "--compressed", url)
+    page = output("curl", "-fsL", "--compressed", url, check=True)
     # What an agent does with sed: it removes the tags, but not the scripts and styles between them.
     bare = re.sub(r"\n\s*\n+", "\n", re.sub(r"<[^>]*>", "", page))
     words = re.compile("|".join(map(re.escape, query.split())), re.I)
     lines = "\n".join(line for line in page.split("\n") if words.search(line))
     short = output(tool, "read", "--query", query, url)
     saved = re.search(r"^full copy: (.+)$", short, re.M)
+    if not saved:
+        # The totals mean something only when every page counts.
+        raise SystemExit(f"blood-scraper did not read {url}:\n{short}")
     with open(os.path.expanduser(saved[1]), encoding="utf-8") as file:
         whole = file.read()
     texts = (page, lines, bare, whole, short)
