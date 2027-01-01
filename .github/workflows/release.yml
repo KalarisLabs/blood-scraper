@@ -4,7 +4,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [.github/workflows/release.yml, install.sh, licenses/**]
+    paths: [.github/workflows/release.yml, .github/install-blood.sh, install.sh, licenses/**]
 permissions:
   contents: read
 jobs:
@@ -23,10 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Blood
-        run: |
-          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: .github/install-blood.sh
       - run: blood test
         working-directory: src
       - name: Build and pack
@@ -35,6 +32,8 @@ jobs:
         run: |
           # The default needs AVX2, which older x86 machines do not have.
           [ "$SYSTEM" != linux-x86_64 ] || export BLOOD_CPU=generic
+          # Packed relocations need glibc 2.36. Ubuntu 22.04 has 2.35.
+          export BLOOD_NO_RELR=1
           (cd src && blood build --release)
           version=$(sed -n 's/^version=//p' install.sh)
           test "$(src/blood_scraper version)" = "blood-scraper $version"
