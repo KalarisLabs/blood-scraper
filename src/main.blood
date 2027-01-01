@@ -35,12 +35,21 @@ priv fn step_name(s: Step) -> str {
     match s { .Http => "http", .Curl => "curl", .Render => "browser", .Session => "session" }
 }
 
-/// Higher is more useful to the agent.
+/// Higher is more useful to the agent. `NeedsJs` only says that we do not know yet, so what the browser
+/// finds behind it replaces it, even when that is a wall.
 priv fn rank(v: Verdict) -> u64 {
-    match v { .Ok => 5, .Partial => 4, .ConsentWall => 3, .NeedsJs => 3, .LoginWall | .Blocked | .NotFound => 2, .Error(_) => 1 }
+    match v { .Ok => 5, .Partial => 4, .ConsentWall => 3, .NeedsJs | .LoginWall | .Blocked | .NotFound => 2, .Error(_) => 1 }
 }
 
 priv fn before_hash(url: str) -> str { url.split("#").get(0) ?? "" }
+
+/// Whether a later step's verdict replaces the best one so far.
+priv fn replaces(now: Verdict, best: Verdict) -> bool { rank(now) >= rank(best) }
+
+/// A page that was still loading at the time limit is never `ok`.
+priv fn whole_or_partial(move j: Judgement, complete: bool) -> Judgement {
+    if j.verdict == .Ok && !complete { Judgement { verdict: .Partial, reason: "the page was still loading at the time limit" } } else { j }
+}
 
 /// Turn a capture into a reading. Pure, so recorded pages can test it.
 pub fn assess(c: Capture) -> Reading {
@@ -57,14 +66,14 @@ pub fn assess(c: Capture) -> Reading {
         for part in text.split("\n\n") {
             if !part.trim().is_empty() { blocks.push(Block { kind: .Paragraph, trail: "", markdown: part.clone(), origins: [] }) }
         }
-        return Reading { markdown: move text, blocks: move blocks, ..blank }
+        let j = whole_or_partial(Judgement { verdict: .Ok, reason: "" }, c.complete)
+        return Reading { verdict: j.verdict, reason: j.reason.clone(), markdown: move text, blocks: move blocks, ..blank }
     }
     if !(kind.is_empty() || kind.contains("html") || kind.contains("xml")) {
         return Reading { verdict: .Error(.Format), reason: "cannot read ${c.content_type}", ..blank }
     }
     let page = extract(c.body, c.url) catch { _ => return Reading { verdict: .Error(.Format), reason: "the HTML is too large or too deep", ..blank } }
-    let j = judge_page(page.signals, c.step == .Render)
-    if j.verdict == .Ok && !c.complete { j = Judgement { verdict: .Partial, reason: "the page was still loading at the time limit" } }
+    let j = whole_or_partial(judge_page(page.signals, c.step == .Render), c.complete)
     Reading { verdict: j.verdict, reason: j.reason.clone(), title: page.signals.title.clone(), markdown: page.markdown.clone(), hidden: page.hidden, blocks: page.doc.blocks.clone(), links: page.doc.links.clone(), ..blank }
 }
 
@@ -90,7 +99,7 @@ pub fn read(url: str, allow: Permissions, setup: Setup) -> Reading
         }
         attempts.push(Attempt { step: step, verdict: now.verdict })
         trail.push("${step_name(step)}: ${verdict_name(now.verdict)}${if now.reason.is_empty() { "" } else { " (${now.reason})" }}")
-        if attempts.len() == 1 || rank(now.verdict) >= rank(best.verdict) { best = move now }
+        if attempts.len() == 1 || replaces(now.verdict, best.verdict) { best = move now }
     }
     best.trail = move trail
     best

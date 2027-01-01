@@ -141,3 +141,18 @@ test "a number in a title does not make a real page missing" {
         assert assess(html("<title>$t</title><main><p>Nothing is here.</p></main>")).verdict == .NotFound
     }
 }
+
+test "plain text cut off by the time limit is partial" {
+    let c = Capture { step: .Render, url: "https://t.test/log", status: 200, content_type: "text/plain", complete: false, body: std.bytes.of_str("First paragraph only.") }
+    assert assess(c).verdict == .Partial
+    c.complete = true
+    assert assess(c).verdict == .Ok
+}
+
+test "a wall found by the browser replaces needs-js, but never text that we have" {
+    for wall in [Verdict.LoginWall, Verdict.Blocked, Verdict.NotFound] {
+        assert replaces(wall, .NeedsJs)
+        assert !replaces(wall, .Partial)
+    }
+    assert !replaces(.Error(.Browser), .NeedsJs)
+}
