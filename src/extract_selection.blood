@@ -28,6 +28,7 @@ priv struct Region {
     duplicate: bool = false
     controls: bool = false
     item: bool = false
+    in_item: bool = false
 }
 
 priv struct Selection {
@@ -61,12 +62,16 @@ priv fn noncontent(tag: str) -> bool {
 }
 
 priv fn chrome(tag: str, labels: [str], role: str) -> bool {
+    for label in labels {
+        if label.ends_with("-menu") || label.ends_with("-toolbar") || label.ends_with("-portlet")
+            || label.ends_with("-editsection") || label.ends_with("-navigation") || label.ends_with("-sidebar") { return true }
+    }
     tag == "nav" || tag == "menu" || tag == "footer" || tag == "button"
         || role == "navigation" || role == "banner" || role == "contentinfo" || role == "search"
         || matches_label(labels, ["nav", "navbar", "navigation", "menu", "site-header", "site-footer", "sidebar",
             "breadcrumbs", "breadcrumb", "toc", "table-of-contents", "related", "advertisement", "cookie-banner",
-            "headerlink", "article-footer", "mw-editsection", "mw-portlet", "catlinks", "printfooter",
-            "vector-page-toolbar", "pagetop", "yclinks", "votelinks"])
+            "headerlink", "article-footer", "catlinks", "printfooter",
+            "pagetop", "votelinks"])
 }
 
 priv fn app_root(tree: dom.Tree, id: u64) -> bool {
@@ -105,7 +110,7 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                 r.signature = above.signature || (tag == "dt" && matches_label(labels, ["sig", "sig-object"]))
                 let role = attr_value(tree, id, "role")
                 let schema = attr_value(tree, id, "itemtype")
-                let comment = matches_label(labels, ["comments", "comment", "comment-body", "comment-tree", "comment-list", "commtext", "comtr", "reply", "replies", "discussion", "forum", "thread", "post-body", "postbody", "forum-post"]) || schema.ends_with("/Comment") || schema.ends_with("/DiscussionForumPosting")
+                let comment = matches_label(labels, ["comments", "comment", "comment-body", "comment-tree", "comment-list", "comment-text", "comment-row", "reply", "replies", "discussion", "forum", "thread", "post-body", "postbody", "forum-post"]) || schema.ends_with("/Comment") || schema.ends_with("/DiscussionForumPosting")
                 r.discussion = r.discussion || comment
                 r.in_main = r.in_main || tag == "main" || role == "main"
                 r.in_article = r.in_article || tag == "article" || role == "article"
@@ -117,7 +122,8 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                     "pagination", "pager", "toolbar", "topbar", "footer", "sitemap", "tag-cloud",
                 ])
                 r.item = matches_label(labels, ["card", "product-card", "product-item", "productgriditem",
-                    "product-grid-item", "result", "search-result", "athing", "listing-item"])
+                    "product-grid-item", "result", "search-result", "submission", "listing-item"])
+                r.in_item = r.item || above.in_item
                 r.boilerplate = chrome(tag, labels, role)
                     || (tag == "header" && !r.in_article && !r.in_main && !r.discussion)
                     || (tag == "aside" && !r.discussion && !r.in_article && !r.in_main)
@@ -125,7 +131,7 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                 if tag == "table" {
                     r.table = id
                     r.row = 0
-                    r.layout = role == "presentation" || matches_label(labels, ["hnmain", "itemlist", "comment-tree"])
+                    r.layout = role == "presentation" || matches_label(labels, ["itemlist", "comment-tree"])
                     if above.table != 0 { plan.regions[above.table].layout = true }
                 }
                 if tag == "tr" { r.row = id }
@@ -134,7 +140,7 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                     plan.regions[r.table].cells = std.num.max(plan.regions[r.table].cells, plan.regions[r.row].cells)
                 }
                 // A repeating story/comment row is a listing laid out with a table.
-                if tag == "tr" && r.table != 0 && matches_label(labels, ["athing", "comtr"]) { plan.regions[r.table].layout = true }
+                if tag == "tr" && r.table != 0 && (r.item || r.discussion) { plan.regions[r.table].layout = true }
                 if r.table != 0 && (tag == "pre" || ((tag == "td" || tag == "th")
                     && (span_value(tree, id, "colspan") != 1 || span_value(tree, id, "rowspan") != 1))) {
                     plan.regions[r.table].needs_html = true

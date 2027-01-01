@@ -12,6 +12,7 @@ priv struct Evidence {
     paragraphs: u64 = 0
     landmarks: u64 = 0
     headline: bool = false
+    collection: bool = false
     hint: u64 = 100
 }
 
@@ -73,6 +74,7 @@ priv fn aggregate(tree: dom.Tree, mut plan: Selection, mut facts: Vec<Evidence>)
             }
         }
         if tag == "h1" { e.headline = true }
+        if r.item || r.discussion || tag == "article" { e.collection = true }
         if tag == "a" && r.anchor == i { e.links = 1 }
         if tag == "p" && r.visible - e.linked >= 32 {
             e.paragraphs += 1
@@ -87,6 +89,7 @@ priv fn aggregate(tree: dom.Tree, mut plan: Selection, mut facts: Vec<Evidence>)
         facts[p].stops += e.stops
         facts[p].landmarks += e.landmarks
         if e.headline { facts[p].headline = true }
+        if e.collection { facts[p].collection = true }
     }
 }
 
@@ -134,8 +137,8 @@ priv fn choose_content(tree: dom.Tree, mut plan: Selection, facts: [Evidence]) {
 // destinations may itself be the answer on an index, a listing or a forum.
 priv fn link_cluster(tag: str, r: Region, e: Evidence, plan: Selection) -> bool {
     if r.in_article && tag == "article" { return false }
-    if r.item || r.discussion || e.landmarks > 0 || e.headline || r.table != 0 { return false }
-    if plan.kind == .Listing || plan.kind == .Forum || plan.kind == .Docs { return false }
+    if r.in_item || r.discussion || e.collection || e.landmarks > 0 || e.headline || r.table != 0 { return false }
+    if (plan.kind == .Listing || plan.kind == .Forum || plan.kind == .Docs) && (r.in_article || r.in_main) { return false }
     if !(tag == "ul" || tag == "ol" || tag == "div" || tag == "section" || tag == "aside" || tag == "header") { return false }
     e.links >= 4 && e.linked * 100 >= r.visible * 55 && e.prose < 100
 }
@@ -154,7 +157,7 @@ priv fn prune(tree: dom.Tree, mut plan: Selection, facts: [Evidence]) {
             continue
         }
         if !selected(plan, id) || r.visible == 0 { continue }
-        let auxiliary = r.controls && !r.discussion && !r.item && e.prose < 180 && e.landmarks == 0
+        let auxiliary = r.controls && !r.discussion && !r.in_item && !e.collection && e.prose < 180 && e.landmarks == 0
         if facts[0].prose >= 80 && (auxiliary || link_cluster(tag, r, e, plan)) {
             plan.regions[id].boilerplate = true
             continue
