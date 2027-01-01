@@ -276,6 +276,7 @@ test "a packed sitemap is read, and one that cannot be read is reported" {
         ("https://site.test/map", 500, [], true),
         ("https://site.test/map", 404, [], true),
         ("https://site.test/map", 200, [0xFF, 0xFE, 60, 0, 117, 0], true),
+        ("https://site.test/map", 200, std.bytes.of_str("<urlset><url><loc>https://site.test/li"), true),
         ("https://site.test/map", 200, [0x1F, 0x8B, 1, 2, 3], true),
         ("https://site.test/map", 200, long.view_of().to_vec(), true),
         ("https://other.test/map", 200, std.bytes.of_str(xml), true),
@@ -318,11 +319,12 @@ test "a link that is too long is reported, and one to another site is not" {
 test "a redirect to a page that failed is not called already read" {
     provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
         http.ClientStubCtrl.on_get("/robots.txt", 404, "")
-        http.ClientStubCtrl.on_get("/", 200, page_html("Home", "Welcome.", ["/a", "/b"]))
+        http.ClientStubCtrl.on_get("/", 200, page_html("Home", "Welcome.", ["/a", "/b", "/c"]))
         http.ClientStubCtrl.on_get("/a", 500, "")
         sends_to("/b", "/a")
+        sends_to("/c", "/b")
         let text = report_crawl(plan_of("", 50), run_here(plan_of("", 50))?, 10_000)
-        assert text.contains("1 read, 2 failed") && text.contains("0 leading to a page already read")
+        assert text.contains("1 read, 3 failed") && text.contains("0 leading to a page already read")
     }
 }
 
@@ -336,4 +338,33 @@ test "an encoded body is unpacked up to the size limit" {
     assert bomb is .Err(f) && f.fault == .TooLarge
     let odd: Result<Vec<u8>, Failure> = try unpack([1, 2], "br")
     assert odd is .Err(_)
+}
+
+test "a crawl that could not ask for the sitemap does not claim to be complete" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        provide { http.Client.Stub(.empty()) } {
+            mapped_site("https://site.test/map", 404, [])
+            let _ = run_here(plan_of("", 50))?
+            std.sys.Fs.remove("$WORK/mapped")?
+        }
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_get("/robots.txt", 503, "")
+            let r = run_here(plan_of("", 50))?
+            assert r.stopped == .Closed
+            assert !report_crawl(plan_of("", 50), r, 10_000).contains("every page")
+        }
+    }
+}
+
+test "only the origin with a dead robots.txt waits, and a page that leads there waits alone" {
+    let f = Frontier.new(CrawlScope { host: "a.test", port: .None, any_host: true }, CrawlLimits { delay_ms: 0, patience: 0 })
+    for u in ["https://a.test:8443/x", "https://a.test/y", "https://a.test/z"] { assert f.add(u, 0, 0) }
+    assert f.take(1) is .Fetch { url, .. } && url == "https://a.test:8443/x"
+    assert f.put_back("https://a.test:8443/x", true)
+    assert f.take(2) is .Fetch { url, .. } && url == "https://a.test/y"
+    assert f.put_back("https://a.test/y", false)
+    assert f.take(3) is .Fetch { url, .. } && url == "https://a.test/z"
+    assert f.done("https://a.test/z", 1, 4)
+    assert f.take(5) == .Stop(.Closed)
+    assert f.queued_count() == 2
 }

@@ -192,16 +192,16 @@ priv fn scan_xml(data: [u8], mut out: Sitemap) {
             if taking { push_decoded(mut loc, data[at..stop]) }
             at = stop
         } else if begins(data, at, "<!--") {
-            let .Some(stop) = find_mark(data, at + 4, "-->") else { return }
+            let .Some(stop) = find_mark(data, at + 4, "-->") else { break }
             at = stop + 3
         } else if begins(data, at, "<![CDATA[") {
-            let .Some(stop) = find_mark(data, at + 9, "]]>") else { return }
+            let .Some(stop) = find_mark(data, at + 9, "]]>") else { break }
             if taking {
                 for b in data[(at + 9)..stop] { add_byte(mut loc, b) }
             }
             at = stop + 3
         } else if begins(data, at, "<?") {
-            let .Some(stop) = find_mark(data, at + 2, "?>") else { return }
+            let .Some(stop) = find_mark(data, at + 2, "?>") else { break }
             at = stop + 2
         } else if begins(data, at, "<!") {
             at = after_declaration(data, at + 2)
@@ -243,6 +243,8 @@ priv fn scan_xml(data: [u8], mut out: Sitemap) {
             open.push(Open { name: tag.name.clone(), ours: ours })
         }
     }
+    // A whole sitemap closes its root.
+    if !entry.is_empty() && (at < data.len() || !open.is_empty()) { out.truncated = true }
 }
 
 priv fn push_utf8_of(mut out: Loc, c: u32) {

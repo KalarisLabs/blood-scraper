@@ -281,9 +281,9 @@ pub fn Crawl.add(mut c: Crawl, url: str, depth: u64, score: u64) -> bool needs {
 
 /// Whether `url` belongs to the crawl and only its length keeps it out.
 pub fn too_long(url: str, scope: CrawlScope) -> bool {
-    if url.len() <= CRAWL_MAX_URL_BYTES { return false }
     let u = std.url.parse(url) catch { std.Malformed { .. } => return false }
-    scope.any_host || u.host == scope.host
+    if u.href().len() <= CRAWL_MAX_URL_BYTES || !u.userinfo.is_empty() { return false }
+    (scope.any_host || (u.host == scope.host && u.port == scope.port)) && u.path.starts_with(scope.path_prefix)
 }
 
 /// `skip` is a URL to leave out, or empty.
@@ -381,10 +381,10 @@ pub fn Crawl.skip(mut c: Crawl, url: str) -> bool needs { std.sys.Fs } fails { C
 }
 
 /// Put a started page back for a later run. See [[Frontier.put_back]].
-pub fn Crawl.put_back(mut c: Crawl, url: str) -> bool needs { std.sys.Fs } fails { CrawlError } {
+pub fn Crawl.put_back(mut c: Crawl, url: str, whole: bool) -> bool needs { std.sys.Fs } fails { CrawlError } {
     usable(c)?
     let .Some(clean) = known_form(c.queue, url) else { return false }
-    if !c.queue.put_back(clean) { return false }
+    if !c.queue.put_back(clean, whole) { return false }
     let out = std.bytes.Bytes.new()
     note(mut c, mut out, .Return { url: clean.clone() })
     commit(mut c, out, false)?

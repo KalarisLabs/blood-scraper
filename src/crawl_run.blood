@@ -195,19 +195,19 @@ priv fn sitemap_links(mut run: Walk, seed: str, scope: CrawlScope) -> Found need
     let todo: Vec<str> = []
     if run.policies.get_cloned(origin_of(seed)) is .Some(policy) { todo = policy.sitemaps.clone() }
     // Nobody promised a sitemap in the usual place, so not finding one there is not news.
-    let guess = todo.is_empty()
-    if guess { todo.push("${origin_of(seed)}/sitemap.xml") }
+    let guess: Option<u64> = if todo.is_empty() { .Some(0) } else { .None }
+    if guess is .Some(_) { todo.push("${origin_of(seed)}/sitemap.xml") }
     let out = Found {}
     let seen: Set<str> = Set.new()
     let reads: u64 = 0
     let at: u64 = 0
     while at < todo.len() {
         let url = secure(todo[at])
-        let first = at == 0
+        let guessed = guess == .Some(at)
         at += 1
         if !seen.insert(url.clone()) { continue }
         if origin_of(url) != origin_of(seed) || !allowed(mut run, url) || reads == MAX_SITEMAPS {
-            out.unread = true
+            if !guessed { out.unread = true }
             continue
         }
         reads += 1
@@ -217,13 +217,14 @@ priv fn sitemap_links(mut run: Walk, seed: str, scope: CrawlScope) -> Found need
             continue
         }
         if !c.next.is_empty() {
+            if guessed { guess = .Some(todo.len()) }
             todo.push(c.next.clone())
             continue
         }
         let html = std.text.ascii_lower_str(c.content_type).contains("html")
         let missing = c.status == 404 || c.status == 410 || (c.status == 200 && html)
         if c.status != 200 {
-            if !(guess && first && missing) { out.unread = true }
+            if !(guessed && missing) { out.unread = true }
             continue
         }
         let .Some(text) = sitemap_text(c.body.clone()) else {
@@ -234,7 +235,7 @@ priv fn sitemap_links(mut run: Walk, seed: str, scope: CrawlScope) -> Found need
         if map.truncated { out.unread = true }
         // An empty list is fine. Something else is not, but many sites answer every address with a page.
         let listing = std.text.from_utf8_lossy(text[0..std.num.min(text.len(), 4_096)])
-        if map.locs.is_empty() && !(listing.contains("urlset") || listing.contains("sitemapindex")) && !(guess && first && html) { out.unread = true }
+        if map.locs.is_empty() && !(listing.contains("urlset") || listing.contains("sitemapindex")) && !(guessed && html) { out.unread = true }
         for loc in map.locs {
             if map.index {
                 todo.push(loc.clone())
@@ -292,7 +293,7 @@ priv fn finished_rows(c: Crawl, rows: [PageRow]) -> Vec<PageRow> {
     }
     for p in c.frontier().pages() {
         if p.state == .Failed && !have.contains(p.url) {
-            out.push(PageRow { url: p.url.clone(), verdict: "error", reason: "interrupted every time it was read", title: "", landed: "", file: "", match_score: 0, passage: "" })
+            out.push(PageRow { url: p.url.clone(), verdict: "error", reason: "the crawl was interrupted each time it got to this page", title: "", landed: "", file: "", match_score: 0, passage: "" })
         }
     }
     out
@@ -414,6 +415,8 @@ priv fn crawl_alone(plan: CrawlPlan, setups: [Setup]) -> CrawlReport
     for p in crawl.frontier().pages() { if p.state == .Skipped && p.alias_of.is_empty() { refused += 1 } }
     let all = load_rows(plan.dir) catch { _ => fail .Save { reason: cannot_save } }
     let map_note = std.sys.Fs.read_text(std.path.join(plan.dir, MAPPED)) ?? ""
+    // Only a robots.txt that cannot be read leaves the sitemap for later.
+    if stopped == .Empty && map_note.is_empty() { stopped = .Closed }
     CrawlReport {
         stopped: stopped, resumed: began, rows: finished_rows(crawl, all), refused: refused, queued: crawl.frontier().queued_count(),
         deep: crawl.frontier().deep || map_note.contains("deep"), full: crawl.frontier().full || map_note.contains("full"), unread: map_note.contains("unread"),
@@ -488,7 +491,7 @@ priv fn drive_pages(mut c: Crawl, mut run: Walk, seed: str, setups: [Setup], mov
             match c.next(now_ms()) catch { e => fail .Journal(e) } {
                 .Fetch { url, .. } => {
                     if !allowed(mut run, url) {
-                        let _ = try { if shut(run, url) { c.put_back(url)? } else { c.skip(url)? } } catch { e => fail .Journal(e) }
+                        let _ = try { if shut(run, url) { c.put_back(url, true)? } else { c.skip(url)? } } catch { e => fail .Journal(e) }
                         continue
                     }
                     if run.policies.get_cloned(origin_of(url)) is .Some(p) {
@@ -539,6 +542,11 @@ priv fn drive_pages(mut c: Crawl, mut run: Walk, seed: str, setups: [Setup], mov
     }
 }
 
+/// Leave a page in progress for a later run, because it leads to a site whose robots.txt cannot be read now.
+priv fn leave(mut c: Crawl, url: str) needs { std.sys.Fs } fails { CrawlRunError } {
+    let _ = c.put_back(url, false) catch { e => fail .Journal(e) }
+}
+
 /// How a page in progress ends when it is not read.
 priv fn give_up(mut c: Crawl, run: Walk, url: str, verdict: str, reason: str) needs { std.sys.Fs, std.sys.Clock } fails { CrawlRunError } {
     let row = PageRow { url: url.clone(), verdict: verdict.clone(), reason: reason.clone(), title: "", landed: "", file: "", match_score: 0, passage: "" }
@@ -565,6 +573,7 @@ priv fn settle_page(mut c: Crawl, mut run: Walk, url: str, start: Reading, mut s
         if to != url && c.frontier().page(to) is .Some(p) && p.state != .Queued {
             if p.state != .Skipped || !p.alias_of.is_empty() { return give_up(mut c, run, url, SAME, to.clone())? }
         }
+        if !allowed(mut run, to) && shut(run, to) { return leave(mut c, url)? }
         if !allowed(mut run, to) { return give_up(mut c, run, url, "redirect", refusal(run, to))? }
         wait_turn(run, to)
         r = read(to, run.plan.allow, setup_for(run, to, run.setup))
@@ -577,6 +586,7 @@ priv fn settle_page(mut c: Crawl, mut run: Walk, url: str, start: Reading, mut s
         if to.is_empty() || to == at || (normalize_url(to) ?? "") == at { continue }
         let .Some(clean) = normalize_url(to) else { continue }
         if !c.frontier().scope.contains(clean) { return give_up(mut c, run, url, "redirect", "moves outside this crawl: $clean")? }
+        if !allowed(mut run, clean) && shut(run, clean) { return leave(mut c, url)? }
         if !allowed(mut run, clean) { return give_up(mut c, run, url, "redirect", refusal(run, clean))? }
         at = clean.clone()
     }
@@ -610,6 +620,12 @@ pub fn report_crawl(plan: CrawlPlan, r: CrawlReport, cap: u64) -> str {
     let partial: u64 = 0
     let failed: Set<str> = Set.new()
     for row in r.rows { if row.file.is_empty() && row.verdict != SAME { failed.insert(row.url.clone()) } }
+    // A page can lead to one that leads to a failed one.
+    let more = true
+    while more {
+        more = false
+        for row in r.rows { if row.verdict == SAME && failed.contains(row.reason) && failed.insert(row.url.clone()) { more = true } }
+    }
     for i in 0..r.rows.len() {
         let row = r.rows[i]
         if row.verdict == SAME && !failed.contains(row.reason) { same += 1 } else if row.file.is_empty() { bad += 1 } else { good.push(i) }
@@ -621,11 +637,11 @@ pub fn report_crawl(plan: CrawlPlan, r: CrawlReport, cap: u64) -> str {
         }
     }
     let head = std.bytes.Bytes.new()
-    let why = if r.queued == 0 { StopReason.Empty } else { r.stopped }
+    let why = if r.queued == 0 && r.stopped != .Closed { StopReason.Empty } else { r.stopped }
     head.push_str("crawl: ${stop_text(why, plan.limits)}\n")
     head.push_str("pages: ${good.len()} read${if partial > 0 { " ($partial only in part)" } else { "" }}, $bad failed, ${r.refused} closed by robots.txt, $same leading to a page already read, ${r.queued} still queued\nfolder: ${plan.dir}\n")
     if r.stopped == .Budget && r.queued > 0 { head.push_str("next: run the same command with a higher --max-pages to go on from here\n") }
-    if r.stopped == .Closed && r.queued > 0 { head.push_str("next: run the same command again later, the queued pages are kept\n") }
+    if r.stopped == .Closed { head.push_str("next: run the same command again later to go on from here\n") }
     if r.deep { head.push_str("note: links more than ${plan.limits.max_depth} clicks from the start were left out, use --fresh with a higher --max-depth to follow them\n") }
     if r.full { head.push_str("note: some links were left out, because there were too many or their URLs are too long\n") }
     if r.unread { head.push_str("note: a sitemap could not be read in full, so pages may be missing\n") }

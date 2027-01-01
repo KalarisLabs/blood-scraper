@@ -69,7 +69,7 @@ pub enum StopReason {
     Dry
     /// Nothing is left to fetch.
     Empty
-    /// Every queued page is on a host that was put away. They stay queued for a later run.
+    /// Every queued page was put away. They stay queued for a later run.
     Closed
 }
 
@@ -140,7 +140,7 @@ pub struct Frontier {
     priv dry: u64 = 0
     /// Links were left out because they were too deep.
     pub deep: bool = false
-    /// Hosts that this process cannot crawl now. Not replayed: a later process tries them again.
+    /// Origins and single pages that this process cannot crawl now. Not replayed: a later process tries them again.
     priv away: Set<str>
     /// Links were left out because the queue was full or their URL is too long.
     pub full: bool = false
@@ -417,10 +417,15 @@ pub fn Frontier.add(mut f: Frontier, url: str, depth: u64, score: u64) -> bool {
     f.apply(.Add { url: move clean, depth: depth, score: score })
 }
 
+/// Whether this process must leave the page for a later one.
+priv fn is_away(f: Frontier, p: CrawlPage) -> bool {
+    !f.away.is_empty() && (f.away.contains(p.url) || f.away.contains(origin_of(p.url)))
+}
+
 /// Whether a queued page may be started by this process. `again` asks for one that was started before.
 priv fn any_to_start(f: Frontier, again: bool) -> bool {
     if f.away.is_empty() { return if again { f.interrupted > 0 } else { f.queued > 0 } }
-    for p in f.entries { if p.state == .Queued && (!again || p.attempts > 0) && !f.away.contains(p.host) { return true } }
+    for p in f.entries { if p.state == .Queued && (!again || p.attempts > 0) && !is_away(f, p) { return true } }
     false
 }
 
@@ -461,7 +466,7 @@ pub fn Frontier.take(mut f: Frontier, now_ms: u64) -> CrawlNext {
     let best: Option<u64> = .None
     let soonest: u64 = std.u64.MAX
     for i in 0..f.entries.len() {
-        if f.entries[i].state != .Queued || (again && f.entries[i].attempts == 0) || f.away.contains(f.entries[i].host) { continue }
+        if f.entries[i].state != .Queued || (again && f.entries[i].attempts == 0) || is_away(f, f.entries[i]) { continue }
         if best is .Some(b) {
             if !goes_before(f.entries[i], f.entries[b]) { continue }
         }
@@ -539,11 +544,12 @@ pub fn Frontier.skip(mut f: Frontier, url: str) -> bool {
     true
 }
 
-/// Put a started page back, because its host cannot be crawled now. This process starts no other page there.
-pub fn Frontier.put_back(mut f: Frontier, url: str) -> bool {
+/// Put a started page back, because robots.txt cannot be read now. `whole` says that it is the robots.txt of
+/// the page itself, so this process starts no other page of that origin either.
+pub fn Frontier.put_back(mut f: Frontier, url: str, whole: bool) -> bool {
     let .Some(clean) = known_form(f, url) else { return false }
     if !f.apply(.Return { url: clean.clone() }) { return false }
-    f.away.insert(host_of(clean))
+    f.away.insert(if whole { origin_of(clean) } else { clean })
     true
 }
 

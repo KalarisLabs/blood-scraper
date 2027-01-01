@@ -104,7 +104,14 @@ priv fn redirect_target(status: u16, location: str, at: str) -> str {
     if href.starts_with("https://") { href } else { "" }
 }
 
-/// `url` without the characters that browsers send as they are and Blood's client refuses. The host stays.
+priv fn is_url_mark(b: u8) -> bool {
+    let marks = "-._~:/?#@!$$&'()*+,;=%"
+    for i in 0..marks.len() { if marks.byte(i) == b { return true } }
+    false
+}
+
+/// `url` with every character encoded that a URL may not hold, such as `|` and `{`. Browsers send some of
+/// them as they are, and Blood's client refuses them. The host stays.
 pub fn wire_form(url: str) -> str {
     let from: u64 = try { url.find("://")? + 3 } catch { std.NotFound { .. } => 0 }
     while from < url.len() && url.byte(from) != '/' && url.byte(from) != '?' { from += 1 }
@@ -114,10 +121,8 @@ pub fn wire_form(url: str) -> str {
     for i in from..url.len() {
         let b = url.byte(i)
         if b == '?' { query = true }
-        if b == '|' { out.push_str("%7C") }
-        else if b == '[' && !query { out.push_str("%5B") }
-        else if b == ']' && !query { out.push_str("%5D") }
-        else { out.push_byte(b) }
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || is_url_mark(b) || (query && (b == '[' || b == ']'))
+        if plain { out.push_byte(b) } else { out.push_str("%${std.text.ascii_upper_str(std.enc.hex_str([b]))}") }
     }
     out.into_str_lossy()
 }
@@ -199,9 +204,11 @@ priv fn request_curl(raw: str, setup: Setup) -> Capture needs { std.sys.Process,
     let url = u.href()
     let pin = checked_addresses(url, setup)?
     let file = std.path.join(setup.dir, "curl-body")
+    // The headers go to a file, because `-w %header{}` needs curl 7.84, and some systems have an older one.
+    let heads = std.path.join(setup.dir, "curl-head")
     let cmd = std.sys.command("curl")
     // `-q` first, so that a user's curlrc cannot add `-L` or `-k`. `--globoff` keeps `{a,b}` one URL.
-    for a in ["-q", "-sS", "--globoff", "--proto", "=https", "-m", "15", "--max-filesize", "$MAX_BODY_BYTES", "-H", "Accept-Encoding: gzip", "-A", USER_AGENT, "-H", "Accept: $ACCEPT", "-o", file.clone(), "-w", "%{http_code}\n%{redirect_url}\n%header{cf-mitigated}\n%{content_type}\n%header{content-encoding}\n"] {
+    for a in ["-q", "-sS", "--globoff", "--proto", "=https", "-m", "15", "--max-filesize", "$MAX_BODY_BYTES", "-H", "Accept-Encoding: gzip", "-A", USER_AGENT, "-H", "Accept: $ACCEPT", "-o", file.clone(), "-D", heads.clone()] {
         std.sys.arg(mut cmd, a)
     }
     if pin is .Some(p) {
@@ -210,7 +217,7 @@ priv fn request_curl(raw: str, setup: Setup) -> Capture needs { std.sys.Process,
     }
     std.sys.arg(mut cmd, "--")
     std.sys.arg(mut cmd, url)
-    std.sys.Fs.write_atomic(file, []) catch { _ => fail Failure { fault: .Connect, detail: "cannot write to the scratch directory" } }
+    for f in [file.clone(), heads.clone()] { std.sys.Fs.write_atomic(f, []) catch { _ => fail Failure { fault: .Connect, detail: "cannot write to the scratch directory" } } }
     let out = std.sys.Process.run_status(cmd) catch { _ => fail Failure { fault: .Unsupported, detail: "curl is not installed" } }
     match out.status {
         .Code { code } => {
@@ -221,13 +228,43 @@ priv fn request_curl(raw: str, setup: Setup) -> Capture needs { std.sys.Process,
         },
         _ => fail Failure { fault: .Connect, detail: "curl was stopped" },
     }
-    let lines = out.stdout.lines()
-    let status = (std.num.parse_u64(lines.get(0) ?? "") ?? 0).to_u16()
-    let body = unpack(read_body(file)?, std.text.ascii_lower_str((lines.get(4) ?? "").trim()))?
+    let raw_head = std.sys.Fs.read(heads) catch { _ => fail Failure { fault: .Connect, detail: "curl wrote no headers" } }
+    let head = last_head(std.text.from_utf8_lossy(raw_head))
+    let body = unpack(read_body(file)?, std.text.ascii_lower_str(head.field("content-encoding")))?
     Capture {
-        step: .Curl, url: url.clone(), next: redirect_target(status, lines.get(1) ?? "", url), status: status,
-        content_type: lines.get(3) ?? "", challenged: (lines.get(2) ?? "") == "challenge", body: move body,
+        step: .Curl, url: url.clone(), next: redirect_target(head.status, head.field("location"), url), status: head.status,
+        content_type: head.field("content-type"), challenged: head.field("cf-mitigated") == "challenge", body: move body,
     }
+}
+
+/// The status and headers of one response.
+pub struct Head {
+    pub status: u16 = 0
+    priv lines: Vec<str> = []
+}
+
+/// The value of the first header called `name`, which is in lower case. Empty when there is none.
+pub fn Head.field(h: Head, name: str) -> str {
+    for line in h.lines {
+        let parts = line.split(":")
+        if parts.len() < 2 || std.text.ascii_lower_str(parts[0]) != name { continue }
+        return std.text.join(std.text.split_whitespace(std.text.join(parts[1..parts.len()].to_vec(), ":")), " ")
+    }
+    ""
+}
+
+/// The last response in what `curl -D` wrote. Before it come the answers of a proxy and early hints.
+pub fn last_head(text: str) -> Head {
+    let head = Head {}
+    for line in text.lines() {
+        if line.starts_with("HTTP/") {
+            let words = std.text.split_whitespace(line)
+            head = Head { status: (std.num.parse_u64(words.get(1) ?? "") ?? 0).to_u16() }
+        } else if !line.trim().is_empty() {
+            head.lines.push(line.clone())
+        }
+    }
+    head
 }
 
 /// The first Chromium browser found, or the one in `BLOOD_SCRAPER_BROWSER`.

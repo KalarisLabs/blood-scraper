@@ -7,7 +7,8 @@
 ///    http(s), private addresses, and names that resolve to one. This sees each redirect as well.
 /// 2. The browser's own resolver refuses private IP literals. This covers paths that never pause, such
 ///    as preconnects, WebSocket and WebTransport.
-/// 3. WebSocket goes to a proxy that does not exist, preconnects and QUIC are off, and WebRTC is off.
+/// 3. WebSocket goes to a proxy that does not exist, preconnects and HTTP/3 are off, and WebRTC and
+///    WebTransport are removed from every page and worker before its own code runs.
 ///    Pausing cannot see any of these, so a name that points at a private address would get through.
 /// 4. The browser reports the address that answered. A private one ends the capture, and we return nothing.
 ///
@@ -46,8 +47,11 @@ priv const TEST_HOST: str = "page.blood-scraper.test"
 priv const WORLD: str = "blood-scraper"
 priv const WATCH_JS: str = "globalThis.last=performance.now();new MutationObserver(()=>{globalThis.last=performance.now()}).observe(document,{subtree:true,childList:true,characterData:true})"
 priv const POLL_JS: str = "({ready:document.readyState==='complete',still:Math.floor(performance.now()-globalThis.last)})"
-/// TURN over TCP ignores the resolver rules for names, so pages get no WebRTC at all.
-priv const NO_RTC_JS: str = "for(const k of ['RTCPeerConnection','webkitRTCPeerConnection'])delete globalThis[k]"
+/// These open connections that never pause and that no switch stops: TURN over TCP ignores the resolver rules
+/// for names, and WebTransport ignores `--disable-quic`. Pages and workers get neither.
+priv const NO_SOCKETS_JS: str = "for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','WebTransport'])delete globalThis[k]"
+
+priv const LOCK_JS: str = "Object.defineProperty(globalThis,'WebTransport',{value:undefined,writable:false,configurable:false})"
 
 /// Reads the page. Text documents have no markup of their own, so we return their text.
 priv fn read_js() -> str {
@@ -423,8 +427,11 @@ priv fn prepare_session(mut cdp: Cdp, session: str, document: bool, deadline: u6
     let _ = cdp.send("Network.enable", "{\"maxPostDataSize\":0}", session, deadline)?
     if document {
         let _ = cdp.send("Page.enable", "{}", session, deadline)?
-        let _ = cdp.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${std.json.encode(NO_RTC_JS)},\"runImmediately\":true}", session, deadline)?
+        let _ = cdp.send("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${std.json.encode(NO_SOCKETS_JS)},\"runImmediately\":true}", session, deadline)?
     }
+    // A worker has no such script. It is still waiting to start, and the browser adds its interfaces later,
+    // so the name is locked instead of deleted.
+    if !document { let _ = cdp.send("Runtime.evaluate", "{\"expression\":${std.json.encode(LOCK_JS)}}", session, deadline)? }
     let _ = cdp.send("Target.setAutoAttach", "{\"autoAttach\":true,\"waitForDebuggerOnStart\":true,\"flatten\":true}", session, deadline)?
 }
 

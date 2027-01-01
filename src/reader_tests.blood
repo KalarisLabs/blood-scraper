@@ -214,4 +214,15 @@ test "characters that our client refuses are encoded after the host only" {
     assert wire_form("https://a.test/x|y[1]?f[a]=b|c") == "https://a.test/x%7Cy%5B1%5D?f[a]=b%7Cc"
     assert wire_form("https://[2606:4700::1]/a") == "https://[2606:4700::1]/a"
     assert wire_form("https://a.test") == "https://a.test"
+    assert wire_form("https://a.test/?q={x}^`&r=$$1%20é") == "https://a.test/?q=%7Bx%7D%5E%60&r=$$1%20%C3%A9"
 }
+
+test "the headers of the last response count, whatever came before them" {
+    let h = last_head("HTTP/1.1 200 Connection established\r\nContent-Type: proxy\r\n\r\nHTTP/2 103\r\nlink: </a>\r\n\r\nHTTP/2 302 \r\nLocation:  /next?a=b:c \r\nContent-Encoding: gzip\r\n\r\n")
+    assert h.status == 302
+    assert h.field("location") == "/next?a=b:c"
+    assert h.field("content-encoding") == "gzip"
+    assert h.field("content-type") == ""
+    assert last_head("").status == 0
+}
+
