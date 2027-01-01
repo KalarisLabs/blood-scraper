@@ -105,7 +105,7 @@ priv fn record_text(tree: dom.Tree, plan: Selection, id: u64, mut w: Writer) fai
                 write_run(part, mut w.draft)
                 if has_text || w.draft.table_pre > 0 || w.draft.kind is .Code { .. } { w.draft.origins.push(origin) }
             } else if has_text {
-                w.doc.dropped.push(Dropped { origin, reason: if r.inert { .NotContent } else { .Boilerplate } })
+                w.doc.dropped.push(Dropped { origin, reason: if r.inert { .NotContent } else if r.duplicate { .Duplicate } else { .Boilerplate } })
             }
         }
         pos = end

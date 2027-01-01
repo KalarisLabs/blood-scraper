@@ -206,3 +206,31 @@ test "prose beats a larger link farm but menu URLs remain discoverable" {
     assert d.markdown().starts_with("# Heading")
     assert d.markdown().contains("Second line")
 }
+
+test "repeated product cards survive an introduction with more prose" {
+    let intro = std.text.repeat("The collection includes models from several years, in a variety of styles. ", 4)
+    let d = fixture("<body><div class=productGrid><div class=productGridItem><a href='/a'>First</a></div><div class=productGridItem><a href='/b'>Last</a></div></div><div><p>$intro</p></div></body>")?
+    assert d.markdown().contains("First")
+    assert d.markdown().contains("Last")
+    assert d.links[1].block.is_some()
+}
+
+test "pruning accounts separately for duplicate headlines and related links" {
+    let body = std.text.repeat("This is the body of a useful article, with multiple sentences. ", 4)
+    let links = std.text.repeat("<a href='/news'>Latest story</a>", 5)
+    let d = fixture("<article><h1>Topic</h1><h1>Topic</h1><p>$body</p><div class=share>Share this</div><ul>$links</ul></article>")?
+    assert d.markdown() == "# Topic\n\n${body.trim()}"
+    assert d.dropped[0].reason == .Duplicate
+    assert d.dropped[1].reason == .Boilerplate
+    assert d.links.len() == 5
+    assert d.links[0].block.is_none()
+}
+
+test "links alone are not grounds for pruning a directory or discussion" {
+    let links = std.text.repeat("<li><a href='/entry'>Reference</a></li>", 8)
+    let directory = fixture("<main><ul>$links</ul></main>")?
+    assert directory.links[7].block == .Some(0)
+    let text = std.text.repeat("Different readers share links on this topic. ", 5)
+    let forum = fixture("<main><p>$text</p></main><div class=comments><ul>$links</ul></div>")?
+    assert forum.links[7].block == .Some(1)
+}
