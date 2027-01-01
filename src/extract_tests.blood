@@ -245,3 +245,17 @@ test "full document retains metadata separately from a substantial article readi
     let thin = extract(std.bytes.of_str("$markup<p>short</p>"), "https://fixture.example/")?
     assert thin.markdown.contains("publisher metadata")
 }
+
+test "short clutter around an article goes, and its text and sources stay" {
+    let prose = "<p>The harbour wall was rebuilt after the storm, and the town paid for the stone itself.</p>"
+    let html = "<body><div><div>Loading player</div><div class='post_share-bar'>Send this on</div><h1>The harbour wall</h1><p>By A. Writer</p>$prose$prose$prose<p>Short end.</p><div><a href='/a'>Other story</a></div></div></body>"
+    let md = extract_document(std.bytes.of_str(html), "https://example.com/")?.markdown()
+    assert !md.contains("Loading player") && !md.contains("Send this on") && !md.contains("Other story")
+    assert md.contains("# The harbour wall") && md.contains("By A. Writer") && md.contains("Short end.")
+}
+
+test "text above a headline stays when it is part of the article" {
+    let prose = "<p>The harbour wall was rebuilt after the storm, and the town paid for the stone itself.</p>"
+    let md = extract_document(std.bytes.of_str("<body><div>$prose$prose<h1>The harbour wall</h1>$prose</div></body>"), "https://example.com/")?.markdown()
+    assert md.split("rebuilt").len() == 4
+}

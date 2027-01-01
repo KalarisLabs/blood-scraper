@@ -143,9 +143,35 @@ priv fn link_cluster(tag: str, r: Region, e: Evidence, plan: Selection) -> bool 
     e.links >= 4 && e.linked * 100 >= r.visible * 55 && e.prose < 100
 }
 
+/// The page's headline, when nearly all prose comes after it. Short runs above it are breadcrumbs,
+/// account links and player controls.
+priv fn lead_headline(tree: dom.Tree, plan: Selection, facts: [Evidence]) -> u64 {
+    if plan.kind == .Listing || plan.kind == .Forum || plan.kind == .Product || facts[0].prose < 200 { return 0 }
+    let nodes = tree.nodes()
+    let before: u64 = 0
+    for id in 1..nodes.len() {
+        if !selected(plan, id) || plan.regions[id].visible == 0 { continue }
+        if nodes[id].tag == "h1" { return if before * 10 <= facts[0].prose { id } else { 0 } }
+        if nodes[id].kind is .Text { before += facts[id].prose }
+    }
+    0
+}
+
+/// Where the last prose of the selected content ends. Short links below it lead elsewhere.
+priv fn last_prose(tree: dom.Tree, plan: Selection, facts: [Evidence]) -> u64 {
+    if plan.kind == .Listing || plan.kind == .Forum || plan.kind == .Product || facts[0].prose < 200 { return tree.nodes().len() }
+    let last = tree.nodes().len()
+    for id in 1..tree.nodes().len() {
+        if selected(plan, id) && (facts[id].prose > 0 || facts[id].landmarks > 0) && plan.regions[id].end == id + 1 { last = id }
+    }
+    last
+}
+
 priv fn prune(tree: dom.Tree, mut plan: Selection, facts: [Evidence]) {
     let nodes = tree.nodes()
     let headline = ""
+    let lead = lead_headline(tree, plan, facts)
+    let last = last_prose(tree, plan, facts)
     for id in 1..nodes.len() {
         let r = plan.regions[id]
         let parent = plan.regions[r.parent]
@@ -158,7 +184,9 @@ priv fn prune(tree: dom.Tree, mut plan: Selection, facts: [Evidence]) {
         }
         if !selected(plan, id) || r.visible == 0 { continue }
         let auxiliary = r.controls && !r.discussion && !r.in_item && !e.collection && e.prose < 180 && e.landmarks == 0
-        if facts[0].prose >= 80 && (auxiliary || link_cluster(tag, r, e, plan)) {
+        let above = id < lead && r.end <= lead && e.prose == 0 && e.landmarks == 0
+        let below = id > last && e.prose == 0 && e.landmarks == 0 && e.links > 0 && e.linked * 2 >= r.visible && r.anchor == 0
+        if facts[0].prose >= 80 && (above || below || auxiliary || link_cluster(tag, r, e, plan)) {
             plan.regions[id].boilerplate = true
             continue
         }

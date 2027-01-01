@@ -74,6 +74,19 @@ priv fn chrome(tag: str, labels: [str], role: str) -> bool {
             "pagetop", "votelinks"])
 }
 
+/// Whether a word of a label names a control, as in `post-share-bar` or `site_breadcrumb`.
+priv fn control_part(labels: [str]) -> bool {
+    for label in labels {
+        for part in label.replace("_", "-").split("-") {
+            match part {
+                "share" | "sharing" | "social" | "breadcrumb" | "breadcrumbs" | "login" | "signin" | "pagination" | "cookie" | "newsletter" => return true,
+                _ => {},
+            }
+        }
+    }
+    false
+}
+
 priv fn app_root(tree: dom.Tree, id: u64) -> bool {
     match tree.attr(id, "id") ?? "" {
         "root" | "app" | "__next" | "__nuxt" => true,
@@ -120,7 +133,7 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                     "login", "sign-in", "signin", "signup", "login-form", "register", "newsletter",
                     "recommendations", "related-posts", "related-articles", "related-links", "popular-posts",
                     "pagination", "pager", "toolbar", "topbar", "footer", "sitemap", "tag-cloud",
-                ])
+                ]) || control_part(labels)
                 r.item = matches_label(labels, ["card", "product-card", "product-item", "productgriditem",
                     "product-grid-item", "result", "search-result", "submission", "listing-item"])
                 r.in_item = r.item || above.in_item
