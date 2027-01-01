@@ -6,16 +6,20 @@ pub const USER_AGENT: str = "blood-scraper/0.1"
 pub const ACCEPT: str = "text/html,application/xhtml+xml,*/*;q=0.8"
 pub const MAX_BODY_BYTES: u64 = 8_388_608
 pub const TIMEOUT_MS: u64 = 15_000
-pub const BROWSER_TIMEOUT_NS: u64 = 30_000_000_000
 
 /// Bytes from one step, with where they came from.
 pub struct Capture {
     pub step: Step
+    /// Where the document is now. Scripts can change it. Relative links resolve against it.
     pub url: str
+    /// The URL of the response that produced the document, when the step knows it.
+    pub landed: str = ""
     pub status: u16
     pub content_type: str
     /// The server marked the response as a bot challenge.
     pub challenged: bool = false
+    /// False when the page was still loading or changing at the time limit.
+    pub complete: bool = true
     pub body: Vec<u8>
 }
 
@@ -58,7 +62,28 @@ pub fn proxy_set() -> bool needs { std.sys.Env } {
 }
 
 /// Fetch with Blood's own client.
+///
+/// Many `https` sites redirect to their own `http` address, often only to add a slash. We never send a
+/// request in clear text, so we ask for that address over `https` instead.
 pub fn capture_http(url: str, setup: Setup) -> Capture needs { http.Client } fails { Failure } {
+    let at = url.clone()
+    let left: u64 = 3
+    loop {
+        let secure_at: Option<str> = .None
+        let got: Result<Capture, Failure> = try request_page(at, setup, mut secure_at)
+        if secure_at is .Some(next) {
+            if left > 0 && next != at {
+                left -= 1
+                at = next
+                continue
+            }
+        }
+        return got?
+    }
+}
+
+/// One request with its redirects. `secure_at` gets the `https` form of an `http` redirect target.
+priv fn request_page(url: str, setup: Setup, mut secure_at: Option<str>) -> Capture needs { http.Client } fails { Failure } {
     if setup.proxy { fail Failure { fault: .Unsupported, detail: "a proxy is set" } }
     let req = try {
         http.ClientRequest.get(url)
@@ -81,6 +106,10 @@ pub fn capture_http(url: str, setup: Setup) -> Capture needs { http.Client } fai
         .Err(e) => {
             let detail = e.describe()
             match e {
+                .Request { kind: .Downgrade { target }, .. } => {
+                    if target.starts_with("http://") { secure_at = .Some("https://${target[7..target.len()]}") }
+                    fail Failure { fault: .Refused, detail: detail }
+                },
                 .Request { kind, .. } => fail Failure { fault: request_fault(kind), detail: detail },
                 .Response { kind, .. } => fail Failure { fault: if kind is .BodyTooLarge { .. } { .TooLarge } else { .Connect }, detail: detail },
             }
@@ -131,20 +160,4 @@ pub fn find_browser() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
         if std.sys.Fs.exists(p) ?? false { return .Some(p.clone()) }
     }
     .None
-}
-
-/// Load the page in an installed browser with a temporary profile and read the finished DOM.
-pub fn capture_render(url: str, setup: Setup) -> Capture needs { std.sys.Process } fails { Failure } {
-    let .Some(browser) = setup.browser else { fail Failure { fault: .Browser, detail: "no Chrome, Edge, Brave or Chromium found" } }
-    let profile = std.path.join(setup.dir, "profile")
-    let cmd = std.sys.command(browser)
-    for a in ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--user-data-dir=$profile", "--dump-dom", url.clone()] {
-        std.sys.arg(mut cmd, a)
-    }
-    std.sys.timeout(mut cmd, BROWSER_TIMEOUT_NS)
-    let out = std.sys.Process.run_status(cmd) catch { _ => fail Failure { fault: .Browser, detail: "the browser did not start" } }
-    if out.timed_out { fail Failure { fault: .Timeout, detail: "the browser took too long" } }
-    if out.stdout.trim().is_empty() { fail Failure { fault: .Browser, detail: "the browser returned nothing, perhaps because a sandbox stopped it" } }
-    if out.stdout.contains("id=\"main-frame-error\"") { fail Failure { fault: .Connect, detail: "the browser could not load the page" } }
-    Capture { step: .Render, url: url.clone(), status: 200, content_type: "text/html", body: std.bytes.of_str(out.stdout) }
 }

@@ -1,0 +1,235 @@
+namespace blood_scraper
+
+/// The gate for each URL, joined so that a failure shows every answer.
+priv fn gates(urls: Vec<str>, test_port: Option<u64>) -> str {
+    let out: Vec<str> = []
+    for u in urls {
+        out.push(match gate(u, "Fetch", test_port) { .Allow => "allow", .Skip => "skip", .Refuse { .. } => "refuse", .Lookup { host } => host.clone() })
+    }
+    std.text.join(out, " ")
+}
+
+test "public addresses pass and names must be looked up first" {
+    assert gates(["https://1.1.1.1/", "https://[2606:4700:4700::1111]/x", "https://Example.com/a?b", "http://example.com:8080/"], .None) == "allow allow example.com example.com"
+}
+
+test "private addresses are refused however they are written" {
+    assert gates(["http://127.0.0.1/", "http://127.0.0.1:9222/json", "http://[::1]/", "http://[::ffff:7f00:1]/", "http://169.254.169.254/latest/", "http://2130706433/", "http://0x7f.1/", "http://192.168.1.1/", "http://localhost/", "http://a.localhost/", "http://localhost./"], .None)
+        == "refuse refuse refuse refuse refuse refuse refuse refuse refuse refuse refuse"
+}
+
+test "only http and https leave the browser" {
+    assert gates(["file:///etc/passwd", "ftp://example.com/", "chrome://version/", "view-source:https://example.com/", "ws://example.com/", "nonsense", ""], .None) == "refuse refuse refuse refuse refuse refuse refuse"
+    assert gates(["data:text/html,hi", "blob:https://example.com/1"], .None) == "allow allow"
+}
+
+test "images, media and fonts are never fetched" {
+    for kind in ["Image", "Media", "Font"] { assert gate("https://example.com/a", kind, .None) == .Skip }
+    assert gate("https://example.com/favicon.ico", "Other", .None) == .Skip
+    assert gate("https://example.com/a.png", "Document", .None) == .Lookup { host: "example.com" }
+}
+
+test "the test server is one reserved name, and only when a test asks for it" {
+    assert gates(["http://page.blood-scraper.test/"], .None) == "page.blood-scraper.test"
+    assert gates(["http://page.blood-scraper.test/", "http://127.0.0.1:4000/", "http://x.page.blood-scraper.test/", "http://localhost:4000/"], .Some(4_000)) == "allow refuse x.page.blood-scraper.test refuse"
+    assert !std.text.join(browser_args("/p", .None), " ").contains("blood-scraper.test")
+    assert std.text.join(browser_args("/p", .Some(4_000)), " ").contains("MAP page.blood-scraper.test 127.0.0.1:4000,")
+}
+
+test "a name is refused when any of its addresses is private" {
+    assert closed_reason("a.example", ["1.1.1.1", "2606:4700::1"]) == ""
+    assert closed_reason("a.example", ["1.1.1.1", "10.0.0.1"]) == "a.example points to 10.0.0.1, which is not a public address"
+    assert closed_reason("a.example", []) == "a.example has no address"
+}
+
+test "an address that answered must be public" {
+    let tab = Tab { session: "S", frame: "F", test_port: .None, network_at: 0 }
+    check_remote(mut tab, std.json.Cursor.new("{\"url\":\"https://a.example/\",\"remoteIPAddress\":\"[2606:4700::1]\",\"remotePort\":443}"))?
+    check_remote(mut tab, std.json.Cursor.new("{\"url\":\"data:,x\"}"))?
+    assert tab.stop.is_none()
+    check_remote(mut tab, std.json.Cursor.new("{\"url\":\"http://a.example/\",\"remoteIPAddress\":\"127.0.0.1\",\"remotePort\":80}"))?
+    assert tab.stop.is_some()
+}
+
+test "the test server's address is trusted for its own name and port only" {
+    let tab = Tab { session: "S", frame: "F", test_port: .Some(4_000), network_at: 0 }
+    check_remote(mut tab, std.json.Cursor.new("{\"url\":\"http://page.blood-scraper.test/\",\"remoteIPAddress\":\"127.0.0.1\",\"remotePort\":4000}"))?
+    assert tab.stop.is_none()
+    check_remote(mut tab, std.json.Cursor.new("{\"url\":\"http://a.example/\",\"remoteIPAddress\":\"127.0.0.1\",\"remotePort\":4000}"))?
+    assert tab.stop.is_some()
+}
+
+test "a page settles after a quiet moment, and restless pages settle later" {
+    assert is_settled(0, 400, 400, 400)
+    assert !is_settled(1, 900, 900, 900)
+    assert !is_settled(0, 399, 900, 900)
+    assert !is_settled(0, 900, 399, 900)
+    assert !is_settled(0, 900, 900, 100)
+    // A request that never ends, then a clock that never stops, then both.
+    assert is_settled(1, 5_000, 5_000, 4_000)
+    assert is_settled(0, 5_000, 10, 4_000)
+    assert !is_settled(1, 5_000, 10, 60_000)
+}
+
+test "browser errors become faults" {
+    let all: Vec<str> = []
+    for e in ["net::ERR_NAME_NOT_RESOLVED", "net::ERR_CERT_DATE_INVALID", "net::ERR_CONNECTION_TIMED_OUT", "net::ERR_UNSAFE_REDIRECT", "net::ERR_BLOCKED_BY_CLIENT", "net::ERR_CONNECTION_REFUSED"] { all.push(std.text.show(net_fault(e))) }
+    assert std.text.join(all, " ") == "Fault.Dns Fault.Certificate Fault.Timeout Fault.Refused Fault.Refused Fault.Connect"
+}
+
+test "a refused navigation reports our reason, not the browser's" {
+    let tab = Tab { session: "S", frame: "F", test_port: .None, network_at: 0, refused: .Some(Failure { fault: .Refused, detail: "10.0.0.1 is not a public address" }) }
+    let why = try {
+        check_navigation(tab, "{\"id\":9,\"result\":{\"frameId\":\"F\",\"errorText\":\"net::ERR_ABORTED\"}}")?
+        ""
+    } catch {
+        Failure { detail, .. } => detail,
+        std.json.Bad { .. } => "bad JSON",
+    }
+    assert why == "10.0.0.1 is not a public address"
+}
+
+test "the port file is read only when it is complete" {
+    assert parse_port_file("") == .None
+    assert parse_port_file("4321") == .None
+    assert parse_port_file("4321\n/devtools/browser/ab-cd") == .Some((4_321, "/devtools/browser/ab-cd"))
+    assert parse_port_file("0\n/devtools/browser/ab-cd") == .None
+    assert parse_port_file("4321\n@evil.example/") == .None
+}
+
+test "headers are found in any case" {
+    let r = std.json.Cursor.new("{\"headers\":{\"server\":\"x\",\"CF-Mitigated\":\"challenge\"}}")
+    assert header(r, "cf-mitigated")? == "challenge"
+    assert header(r, "missing")? == ""
+}
+
+/// Recorded from Chrome: the answer to a navigation of the page, and the commit of a document. Shortened.
+priv fn answered(loader: str, path: str, status: u64, headers: str) -> str {
+    "{\"loaderId\":\"$loader\",\"type\":\"Document\",\"response\":{\"url\":\"http://page.blood-scraper.test$path\",\"status\":$status,\"headers\":{$headers},\"mimeType\":\"text/html\"},\"frameId\":\"F\"}"
+}
+priv fn committed(frame: str, loader: str) -> str { "{\"id\":\"$frame\",\"loaderId\":\"$loader\",\"mimeType\":\"text/html\"}" }
+
+test "an answer counts only when its document reaches the page" {
+    let tab = Tab { session: "S", frame: "F", test_port: .None, network_at: 0 }
+    keep_answer(mut tab, std.json.Cursor.new(answered("A", "/go/att", 403, "\"cf-mitigated\":\"challenge\"")))?
+    on_commit(mut tab, std.json.Cursor.new(committed("F", "A")))?
+    // A download, then status 204, then a frame inside the page. None of them replaces the document.
+    keep_answer(mut tab, std.json.Cursor.new(answered("B", "/att", 200, "\"Content-Disposition\":\"attachment; filename=u3x.txt\"")))?
+    keep_answer(mut tab, std.json.Cursor.new(answered("C", "/none", 204, "")))?
+    on_commit(mut tab, std.json.Cursor.new(committed("CHILD", "D")))?
+    assert tab.answers.get_cloned(tab.loader) == .Some(Answer { url: "http://page.blood-scraper.test/go/att", status: 403, content_type: "text/html", challenged: true })
+    // The next document does.
+    keep_answer(mut tab, std.json.Cursor.new(answered("E", "/signin", 200, "")))?
+    on_commit(mut tab, std.json.Cursor.new(committed("F", "E")))?
+    assert tab.answers.get_cloned(tab.loader) == .Some(Answer { url: "http://page.blood-scraper.test/signin", status: 200, content_type: "text/html", challenged: false })
+}
+
+test "a page that navigates for ever does not lose its own answer" {
+    let tab = Tab { session: "S", frame: "F", test_port: .None, network_at: 0 }
+    keep_answer(mut tab, std.json.Cursor.new(answered("A", "/many", 403, "")))?
+    on_commit(mut tab, std.json.Cursor.new(committed("F", "A")))?
+    for i in 0..500 { keep_answer(mut tab, std.json.Cursor.new(answered("N$i", "/none", 204, "")))? }
+    assert tab.answers.len() <= MAX_ANSWERS
+    assert tab.answers.get_cloned("A").is_some()
+}
+
+test "the cleanup helpers never search for processes" {
+    for script in [JANITOR_SH, LAUNCHER_SH] {
+        for word in ["pkill", "pgrep", "killall", "ps "] { assert !script.contains(word) }
+    }
+    // The janitor only asks about a group. The launcher signals only the group that it leads.
+    assert !JANITOR_SH.contains("KILL")
+    assert LAUNCHER_SH.split("kill -s KILL").len() == LAUNCHER_SH.split(r#"kill -s KILL -- "-$$""#).len()
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.lstat(path)).is_ok() }
+
+priv fn profile_in(base: str, name: str) -> Profile { Profile { base: base.clone(), name: name.clone(), secret: "secret" } }
+
+/// Run a janitor until it has made its directory.
+priv fn janitor_for(profile: Profile) -> std.sys.IoChild needs { std.sys.Process } fails { Failure } {
+    let janitor = start_janitor(profile, "make")?
+    let hello = std.bytes.Bytes.new()
+    let _ = try janitor.read_stdout_within(mut hello, 5_000_000_000)
+    janitor
+}
+
+test "the janitor deletes its own directory and nothing beside it, whatever the path holds" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("blood-scraper-test-")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let i: u64 = 0
+        for odd in ["a\nunused\ndone\ndir", "-rf", "it's \"q\" *?[a] $(x)", "end\n"] {
+            i += 1
+            let base = std.path.join(std.path.join(temp.path(), "$i"), odd)
+            let keep = std.path.join(std.path.join(temp.path(), "$i"), "a/keep")
+            std.sys.Fs.make_dir_all(std.path.join(base, "other"))?
+            std.sys.Fs.make_dir_all(keep)?
+            let janitor = janitor_for(profile_in(base, "mine"))?
+            let made = exists(std.path.join(base, "mine"))
+            finish_janitor(move janitor, profile_in(base, "mine"))
+            assert made
+            assert !exists(std.path.join(base, "mine"))
+            assert exists(std.path.join(base, "other"))
+            assert exists(keep)
+        }
+    }
+}
+
+test "the janitor leaves a directory alone when it cannot prove that it made it" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("blood-scraper-test-")?
+        defer std.test.TempDir.close_quiet(move temp)
+        // It was there before.
+        let old = std.path.join(temp.path(), "old")
+        std.sys.Fs.make_dir_all(old)?
+        finish_janitor(janitor_for(profile_in(temp.path(), "old"))?, profile_in(temp.path(), "old"))
+        assert exists(old)
+        // The marker no longer holds the secret.
+        let mine = std.path.join(temp.path(), "mine")
+        let janitor = janitor_for(profile_in(temp.path(), "mine"))?
+        let wrote = (try std.sys.write_text(std.path.join(mine, MARKER), "someone else\n")).is_ok()
+        finish_janitor(move janitor, profile_in(temp.path(), "mine"))
+        assert wrote && exists(mine)
+    }
+}
+
+test "a killed janitor is replaced, under the same rules" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("blood-scraper-test-")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let janitor = janitor_for(profile_in(temp.path(), "mine"))?
+        janitor.abort()
+        let left = exists(std.path.join(temp.path(), "mine"))
+        finish_janitor(start_janitor(profile_in(temp.path(), "mine"), "make")?, profile_in(temp.path(), "mine"))
+        assert left && !exists(std.path.join(temp.path(), "mine"))
+    }
+}
+
+/// The program finds the profile through the variables for temporary files, as Chrome does.
+test "the launcher starts nothing before it is told to, and takes everything with it" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("blood-scraper-test-")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let file = std.path.join(temp.path(), "started")
+        let command: Vec<str> = [temp.path(), "/bin/sh", "-c", "while :; do echo x >> \"$$TMPDIR/$$MAC_CHROMIUM_TMPDIR/started\"; sleep 0.01; done"]
+        finish_launcher(start_helper(LAUNCHER_SH, command)?)
+        assert !exists(file)
+
+        let launcher = start_helper(LAUNCHER_SH, command)?
+        let told = (try launcher.write_all(std.bytes.of_str("go\n"))).is_ok()
+        let until = std.sys.Clock.now() + 5_000_000_000
+        while !exists(file) && std.sys.Clock.now() < until { let _ = has_ended(mut launcher, 10_000_000) }
+        let started = exists(file)
+        launcher.close_stdin()
+        let ended = has_ended(mut launcher, 5_000_000_000)
+        // Before `abort`, which would hide a launcher that leaves its program running.
+        std.sys.Clock.sleep(std.time.millis(50))
+        let size = (std.sys.Fs.read_text(file) ?? "").len()
+        std.sys.Clock.sleep(std.time.millis(200))
+        let later = (std.sys.Fs.read_text(file) ?? "").len()
+        launcher.abort()
+        assert told && started && ended
+        assert size > 0 && later == size
+    }
+}

@@ -1,6 +1,6 @@
 # Architecture
 
-This document explains how blood-scraper is put together and why. The preview in [`src/`](../src/) has `plan`, `judge`, `capture` for HTTP, curl, and the browser, basic extraction, and output. These parts are design only: `map`, `crawl`, `show`, `--query`, `Session`, page types, `Origin`, `Dropped`, and the text accounting test.
+This document explains how blood-scraper is put together and why. The preview in [`src/`](../src/) has `plan`, `judge`, `capture` for HTTP and curl, `browser` over the Chrome DevTools Protocol, extraction, `crawl`, `--query`, and output. These parts are design only: `map`, `show`, `Session`, page types, `Origin`, `Dropped`, and the text accounting test.
 
 ## One idea
 
@@ -44,7 +44,7 @@ Blood checks this split at compile time. A function must declare the services it
 |---|---|---|
 | `Http` | Always first | Does not ask for `text/markdown`. react.dev answers 404 to requests that do |
 | `Curl` | The Blood client cannot talk to the server or proxy | Blood's client has TLS 1.3 only and no proxy support. The system `curl` covers both |
-| `Render` | The verdict is `needs-js` or `partial` | Installed Chrome or Edge, temporary profile, with `--dump-dom` in the preview. The Chrome DevTools Protocol comes later |
+| `Render` | The verdict is `needs-js` or `partial` | Installed Chrome or Edge, temporary profile, driven over the Chrome DevTools Protocol |
 | `Session` | The verdict is `login-wall` and the user allowed it for this run | The user's own browser. Never the default |
 
 `next_step(attempts, permissions)` is the only place that picks a step. Its tests fix these rules:

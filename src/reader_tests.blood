@@ -38,7 +38,7 @@ test "an unfollowed 300 page is not the page we asked for" {
 }
 
 test "requests never ask for markdown, which some sites answer with 404" {
-    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test } {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
         http.ClientStubCtrl.on_get("/", 200, article())
         let _ = read("https://t.test/", Permissions { render: false }, Setup { proxy: false, browser: .None, dir: "/tmp" })
         let sent = http.ClientStubCtrl.requests()
@@ -85,7 +85,7 @@ test "output is capped at a line end and says how much is missing" {
 }
 
 test "read stops at a blocked page without starting a browser" {
-    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test } {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
         http.ClientStubCtrl.on_get("/no", 403, "denied")
         let r = read("https://t.test/no", Permissions {}, Setup { proxy: false, browser: .Some("/must/not/run"), dir: "/tmp" })
         assert r.verdict == .Blocked
@@ -104,4 +104,40 @@ test "a rendered page that is still mostly script is partial, not ok" {
 test "a short rendered page without a script payload is ok" {
     let page = extract(std.bytes.of_str("<html><body><h1>Status</h1><p>All systems are running.</p><script src='/a.js'></script></body></html>"), "https://t.test/")?
     assert judge_page(page.signals, true).verdict == .Ok
+}
+
+test "a browser page cut off by the time limit is partial, never ok" {
+    let c = html("<main><p>${article()}</p></main>", 200, .Render)
+    assert assess(c).verdict == .Ok
+    c.complete = false
+    let r = assess(c)
+    assert r.verdict == .Partial
+    assert r.reason.contains("time limit")
+}
+
+test "an address that a script changed is reported with the one that sent the page" {
+    let c = html("<main><p>${article()}</p></main>", 200, .Render)
+    c.landed = "https://t.test/signin"
+    assert report(assess(c), .None, 1_000).contains("sent from: https://t.test/signin")
+    c.landed = "${c.url}#top"
+    assert !report(assess(c), .None, 1_000).contains("sent from")
+}
+
+test "a query shows only the blocks about it, and says so when none match" {
+    let r = assess(html("<main><h2>Weather</h2><p>${article()}</p><h2>Limits</h2><p>Each project may send 120 requests per minute.</p></main>"))
+    let hit = report(r, .None, 10_000, "requests per minute")
+    assert hit.contains("120 requests")
+    assert !hit.contains("real article")
+    let miss = report(r, .None, 10_000, "zebra")
+    assert miss.contains("no block matches")
+    assert miss.contains("real article")
+}
+
+test "a number in a title does not make a real page missing" {
+    // Recorded from the 1,000-page test site, where this page and all behind it were lost.
+    let page = "<html><title>Page 404</title><main><h1>Page 404</h1><p>${std.text.repeat("This is ordinary text about page number 404. ", 12)}</p><a href='/p/809'>p809</a></main>"
+    assert assess(html(page)).verdict == .Ok
+    for t in ["404", "404 Not Found", "Acme | 404", "Error 404 (Not Found)!!1", "Page not found - Acme", "Acme: 404 error"] {
+        assert assess(html("<title>$t</title><main><p>Nothing is here.</p></main>")).verdict == .NotFound
+    }
 }

@@ -1,6 +1,6 @@
 ---
 name: web-research-scrape
-description: Read web pages with the local blood-scraper command. Use when a task needs the content of one or more URLs, such as docs, articles, changelogs, READMEs, or search results you want to open. Use it before WebFetch or curl. It returns the page text with a verdict (ok, partial, blocked, login-wall, not-found), so you know whether you got the real page.
+description: Read web pages or crawl a site with the local blood-scraper command. Use when a task needs the content of one or more URLs, such as docs, articles, changelogs, READMEs, or search results you want to open, or an answer from somewhere in a site. Use it before WebFetch or curl. It returns the page text with a verdict (ok, partial, blocked, login-wall, not-found), so you know whether you got the real page.
 ---
 
 # Read web pages
@@ -15,7 +15,22 @@ If the command is not found, use `~/.local/bin/blood-scraper`.
 
 - Give 1 to 10 URLs in one call. They load in parallel.
 - Each URL gets an equal share of about 24,000 characters. For a long page, read it alone.
-- This tool reads pages. To find pages, use your own web search first.
+- When you look for one fact, add `--query` with a few keywords. It shows only the matching parts and saves tokens. It matches words, not meaning, so include synonyms: `--query "pricing cost plan"`.
+- To find pages, use your own web search first.
+
+## Look through a site
+
+When the answer is somewhere in a site and you do not know the page, run:
+
+```sh
+blood-scraper crawl --goal "rate limit quota requests" --path /docs --max-pages 30 https://example.com/docs
+```
+
+- `--goal` takes keywords, like `--query`. The crawl follows the most promising links first, and stops after 20 pages with nothing new.
+- `--path` keeps the crawl in one section. Without it, the crawl stays on the host.
+- The default is 50 pages with 300 ms between requests. Start small. It obeys robots.txt.
+- The report shows the best passages of five pages, and lists the rest as files. Search those files before you fetch anything again.
+- Run the same command again to continue, for example with a higher `--max-pages`. Use `--fresh` to start over.
 
 ## Check the verdict before you use the text
 

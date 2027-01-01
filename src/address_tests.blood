@@ -1,0 +1,62 @@
+namespace blood_scraper
+
+/// The addresses whose verdict is not `want`, so a failure names them.
+priv fn misjudged(all: Vec<str>, want: bool) -> str {
+    std.text.join(all.filter { a => is_public_address(a) != want }, " ")
+}
+
+priv fn misread(all: Vec<str>, want: bool) -> str {
+    std.text.join(all.filter { a => is_address_host(a) != want }, " ")
+}
+
+test "ordinary internet addresses are public" {
+    assert misjudged(["1.1.1.1", "8.8.8.8", "9.255.255.255", "11.0.0.0", "100.63.255.255", "100.128.0.0", "126.255.255.255", "128.0.0.0", "169.253.255.255", "169.255.0.0", "172.15.255.255", "172.32.0.0", "192.167.255.255", "192.169.0.0", "198.17.255.255", "198.20.0.0", "223.255.255.255", "168.63.129.15",
+        "2606:4700:4700::1111", "[2606:4700:4700::1111]", "2001:4860:4860::8888", "2a00:1450::1", "::ffff:8.8.8.8", "64:ff9b::808:808", "2002:808:808::1"], true) == ""
+}
+
+test "private and special IPv4 addresses are not public" {
+    assert misjudged(["0.0.0.0", "0.1.2.3", "10.0.0.1", "10.255.255.255", "100.64.0.1", "100.127.255.255", "127.0.0.1", "127.255.255.254", "169.254.1.1", "172.16.0.1", "172.31.255.255", "192.0.0.1", "192.0.2.1", "192.88.99.1", "192.168.0.1", "198.18.0.1", "198.19.255.255", "198.51.100.7", "203.0.113.7", "224.0.0.1", "239.255.255.255", "240.0.0.1", "255.255.255.255"], false) == ""
+}
+
+test "cloud metadata addresses are not public" {
+    assert misjudged(["169.254.169.254", "169.254.170.2", "100.100.100.200", "192.0.0.192", "168.63.129.16", "fd00:ec2::254", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe"], false) == ""
+}
+
+test "private and special IPv6 addresses are not public" {
+    assert misjudged(["::", "::1", "[::1]", "fe80::1", "fe80::1%en0", "[fe80::1%25en0]", "febf::1", "fec0::1", "fc00::1", "fdff::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "[::ffff:a00:1]", "::127.0.0.1", "64:ff9b::7f00:1", "64:ff9b:1::1", "2002:7f00:1::1", "2002:a00:1::", "2001::1", "2001:db8::1", "3fff::1", "100::1", "4000::1"], false) == ""
+}
+
+test "odd IPv4 spellings are read the way browsers read them" {
+    assert misread(["2130706433", "0x7f000001", "0X7F000001", "017700000001", "127.1", "127.0.1", "0177.0.0.1", "0x7f.0.0.1", "0x7f.1", "127.0.0.1.", "0", "0x0", "10.1", "0xa9fea9fe", "2852039166", "0xA9.0xFE.0251.0376", "192.168.257"], true) == ""
+    assert misjudged(["2130706433", "0x7f000001", "0X7F000001", "017700000001", "127.1", "127.0.1", "0177.0.0.1", "0x7f.0.0.1", "0x7f.1", "127.0.0.1.", "0", "0x0", "10.1", "0xa9fea9fe", "2852039166", "0xA9.0xFE.0251.0376", "192.168.257"], false) == ""
+    assert misread(["134744072", "0x08080808", "010.8.8.8", "8.8.2056", "1.1"], true) == ""
+    assert misjudged(["134744072", "0x08080808", "010.8.8.8", "8.8.2056", "1.1"], true) == ""
+}
+
+test "malformed addresses are addresses and never public" {
+    assert misread(["256.1.1.1", "1.2.3.4.5", "1.2.3.256", "4294967296", "99999999999999999999999", "1..1", "08.8.8.8", "a.b.0x8", "example.1", "1:2", "[::1", "::g"], true) == ""
+    assert misjudged(["256.1.1.1", "1.2.3.4.5", "1.2.3.256", "4294967296", "99999999999999999999999", "1..1", "08.8.8.8", "a.b.0x8", "example.1", "1:2", "[::1", "::g"], false) == ""
+}
+
+test "names are not addresses, and never count as public by themselves" {
+    assert misread(["example.com", "localhost", "127.0.0.1.nip.io", "10.example.com", "0x7f.example", "xn--bcher-kva.example", "", "."], false) == ""
+    assert misjudged(["example.com", "localhost", "127.0.0.1.nip.io", "10.example.com", "0x7f.example", "xn--bcher-kva.example", "", "."], false) == ""
+}
+
+test "we never allow an address that Blood's own HTTP client refuses" {
+    let n: u32 = 12_345
+    let refused: Vec<str> = []
+    for _ in 0..20_000 {
+        n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+        let a = "${n >> 24}.${(n >> 16) & 255}.${(n >> 8) & 255}.${n & 255}"
+        if http.is_private(a) { refused.push(a) }
+    }
+    assert refused.len() > 1_000
+    assert misjudged(refused, false) == ""
+}
+
+test "resolver patterns cover the whole table" {
+    let all = closed_host_patterns()
+    for p in ["127.*.*.*", "10.*.*.*", "100.64.*.*", "100.127.*.*", "172.16.*.*", "172.31.*.*", "169.254.*.*", "192.168.*.*", "198.19.*.*", "168.63.129.16", "239.*.*.*", "255.*.*.*", "0.*.*.*"] { assert all.contains(p) }
+    for p in ["100.63.*.*", "100.128.*.*", "172.32.*.*", "9.*.*.*", "223.*.*.*"] { assert !all.contains(p) }
+}

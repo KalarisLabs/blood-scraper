@@ -5,6 +5,7 @@ pub struct Page {
     pub signals: Signals
     pub markdown: str
     pub hidden: u64
+    pub doc: Document
 }
 
 priv const MAX_GENERATED: u64 = 64 * 1024 * 1024
@@ -244,5 +245,5 @@ pub fn extract(body: [u8], base: str) -> Page fails { dom.ParseError } {
             signals.empty_app_root = true
         }
     }
-    Page { signals, markdown: doc.markdown(), hidden }
+    Page { signals, markdown: doc.markdown(), hidden, doc }
 }

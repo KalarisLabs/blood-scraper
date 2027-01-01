@@ -1,0 +1,31 @@
+namespace blood_scraper
+
+test "a message with an id is a reply, even when it is an error" {
+    let m = cdp_message("{\"id\":7,\"error\":{\"code\":-32000,\"message\":\"no such target\"}}")?
+    let .Reply { id, raw } = m else { fail std.NotFound {} }
+    assert id == 7
+    assert cdp_error(raw)? == .Some("no such target")
+}
+
+test "a message without an id is an event with its session" {
+    let m = cdp_message("{\"method\":\"Page.loadEventFired\",\"params\":{},\"sessionId\":\"S1\"}")?
+    let .Event { method, session, raw: _ } = m else { fail std.NotFound {} }
+    assert method == "Page.loadEventFired"
+    assert session == "S1"
+}
+
+test "an id inside the parameters does not make an event a reply" {
+    let m = cdp_message("{\"method\":\"X.y\",\"params\":{\"id\":3}}")?
+    assert m is .Event { .. }
+}
+
+test "text that is not a protocol message is an error" {
+    assert (try cdp_message("{\"nothing\":1}")).is_err()
+    assert (try cdp_message("not json")).is_err()
+}
+
+test "commands name a session only when there is one" {
+    assert cdp_command(1, "A.b", "{}", "") == "{\"id\":1,\"method\":\"A.b\",\"params\":{}}"
+    assert cdp_command(2, "A.b", "{}", "S") == "{\"id\":2,\"method\":\"A.b\",\"params\":{},\"sessionId\":\"S\"}"
+    assert cdp_error("{\"id\":1,\"result\":{}}")? == .None
+}

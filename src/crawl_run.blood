@@ -1,0 +1,361 @@
+/// Runs a crawl: asks the queue what to fetch, reads it, saves it and reports what was found.
+/// The queue and its journal are in `crawl_frontier.blood` and `crawl_journal.blood`.
+///
+/// A crawl is a directory. `journal` is the queue, `pages.jsonl` has one row per page, and `pages/` has
+/// the Markdown. A page is saved before the journal calls it finished, so a crash can make a page be read
+/// again, but a finished page always has its text on disk.
+namespace blood_scraper
+
+/// Pages read at the same time, always from different hosts: the queue never lets two requests to one
+/// host overlap their delay.
+pub const CRAWL_PARALLEL: u64 = 4
+/// Bytes of the best passages kept per page for the report.
+pub const PASSAGE_BYTES: u64 = 1_200
+priv const MAX_SITEMAPS: u64 = 5
+priv const MAX_SITEMAP_LINKS: u64 = 5_000
+
+pub struct CrawlPlan {
+    pub seed: str
+    /// What the agent wants to know. Empty means read in the order found.
+    pub goal: str = ""
+    pub path_prefix: str = ""
+    pub any_host: bool = false
+    pub limits: CrawlLimits
+    pub allow: Permissions
+    /// The crawl's own directory. It must exist.
+    pub dir: str
+}
+
+/// One line of `pages.jsonl`.
+@derive(Eq, Show, std.Json)
+pub struct PageRow {
+    pub url: str
+    pub verdict: str
+    pub reason: str
+    pub title: str
+    /// Relative to the crawl's directory. Empty when nothing was read.
+    pub file: str
+    /// How much of the goal the page covers, in thousandths.
+    pub match_score: u64
+    /// The best blocks for the goal.
+    pub passage: str
+}
+
+pub struct CrawlReport {
+    pub stopped: StopReason
+    pub resumed: bool
+    pub rows: Vec<PageRow>
+    pub refused: u64
+    pub queued: u64
+    /// Some pages read were at the depth limit, so their links were not followed.
+    pub at_depth: bool = false
+}
+
+/// Why a crawl could not run or go on.
+pub enum CrawlRunError {
+    Journal(CrawlError)
+    /// robots.txt refuses the start page, or the start page could not be read.
+    Seed { reason: str }
+    Save { reason: str }
+}
+
+/// `http` links are read over `https`, as [[clean_url]] does, so both spellings are one page.
+priv fn secure(url: str) -> str { if url.starts_with("http://") { "https://${url[7..url.len()]}" } else { url.clone() } }
+
+/// `https://host` with the port, which is what a robots.txt covers.
+priv fn origin_of(url: str) -> str {
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return "" }
+    if u.port is .Some(p) { "${u.scheme}://${u.host}:$p" } else { "${u.scheme}://${u.host}" }
+}
+
+/// Fetch a small file such as robots.txt. `.None` means that no server answered.
+priv fn fetch_file(url: str, setup: Setup) -> Option<Capture> needs { http.Client, std.sys.Fs, std.sys.Process } {
+    let got: Result<Capture, Failure> = try capture_http(url, setup)
+    match move got {
+        .Ok(c) => .Some(move c),
+        .Err(f) => {
+            if f.fault != .Unsupported { return .None }
+            let again: Result<Capture, Failure> = try capture_curl(url, setup)
+            match move again { .Ok(c) => .Some(move c), .Err(_) => .None }
+        },
+    }
+}
+
+priv fn robots_for(url: str, setup: Setup) -> RobotsPolicy needs { http.Client, std.sys.Fs, std.sys.Process } {
+    if fetch_file("${origin_of(url)}/robots.txt", setup) is .Some(c) { return robots_policy(.Some(c.status), c.body, ROBOTS_TOKEN) }
+    robots_policy(.None, [], ROBOTS_TOKEN)
+}
+
+/// The name that a robots.txt addresses us by.
+pub const ROBOTS_TOKEN: str = "blood-scraper"
+
+/// The links of a page as the queue wants them, best first by goal.
+priv fn scored_links(links: [Link], goal: str, page_score: f64) -> Vec<FoundLink> {
+    let out: Vec<FoundLink> = []
+    for l in links {
+        let score = if goal.is_empty() { 0 } else { (score_link(l, goal, page_score) * 1000.0).to_u64() }
+        out.push(FoundLink { url: secure(l.url), score: score })
+    }
+    out
+}
+
+/// Locations from the sitemaps that robots.txt names, or from the usual place.
+priv fn sitemap_links(seed: str, policy: RobotsPolicy, setup: Setup) -> Vec<Link> needs { http.Client, std.sys.Fs, std.sys.Process } {
+    let todo: Vec<str> = policy.sitemaps.clone()
+    if todo.is_empty() { todo.push("${origin_of(seed)}/sitemap.xml") }
+    let out: Vec<Link> = []
+    let at: u64 = 0
+    while at < todo.len() && at < MAX_SITEMAPS && out.len() < MAX_SITEMAP_LINKS {
+        let url = secure(todo[at])
+        at += 1
+        if origin_of(url) != origin_of(seed) || !policy.allows(url) { continue }
+        let .Some(c) = fetch_file(url, setup) else { continue }
+        if c.status != 200 || std.text.ascii_lower_str(c.content_type).contains("html") { continue }
+        let map = parse_sitemap(c.body)
+        for loc in map.locs {
+            if map.index { todo.push(loc.clone()) }
+            else if out.len() < MAX_SITEMAP_LINKS { out.push(Link { url: loc.clone(), text: "", block: .None }) }
+        }
+    }
+    out
+}
+
+priv fn page_file(url: str) -> str { "pages/${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(url))[0..8])}.md" }
+
+/// The rows on disk, the last one for each page. A line torn by a crash is left out: its page was not
+/// finished, so it is read again.
+priv fn load_rows(dir: str) -> Vec<PageRow> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(std.path.join(dir, "pages.jsonl")) catch { _ => return [] }
+    let rows: Vec<PageRow> = []
+    let at: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    for line in std.text.from_utf8_lossy(data).split("\n") {
+        if line.is_empty() { continue }
+        let row = std.json.decode<PageRow>(line) catch { _ => continue }
+        if at.get_cloned(row.url) is .Some(i) {
+            rows[i] = move row
+        } else {
+            at.insert(row.url.clone(), rows.len())
+            rows.push(move row)
+        }
+    }
+    rows
+}
+
+/// Save one page and its row. The row starts with a newline, so that it never joins a torn one.
+priv fn save_page(dir: str, row: PageRow, markdown: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !row.file.is_empty() {
+        std.sys.Fs.write_atomic(std.path.join(dir, row.file), std.bytes.of_str("${row.url}\n\n$markdown\n"))?
+    }
+    let file = std.sys.Fs.open(std.path.join(dir, "pages.jsonl"), .Append)?
+    let wrote: Result<(), std.sys.IoError> = try std.sys.Fs.write_all(file, std.bytes.of_str("\n${std.json.encode(row)}\n"))
+    std.sys.Fs.close_quiet(move file)
+    wrote?
+}
+
+/// Blocks about the goal that no earlier page had. Repeated menus and footers do not count as news.
+priv fn new_matches(blocks: [Block], goal: str, score: f64, mut seen: Set<str>) -> u64 {
+    if goal.is_empty() { return 1 }
+    if score < 0.5 { return 0 }
+    let fresh: u64 = 0
+    for hit in rank_blocks(blocks, goal) {
+        if seen.insert(blocks[hit.index].markdown.clone()) { fresh += 1 }
+    }
+    fresh
+}
+
+priv fn passage_of(blocks: [Block], goal: str, budget: u64) -> str {
+    if goal.is_empty() { return "" }
+    let parts: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for i in select_blocks(blocks, goal, budget) {
+        if seen.insert(blocks[i].markdown.clone()) { parts.push(blocks[i].markdown.clone()) }
+    }
+    std.text.join(parts, "\n\n")
+}
+
+priv fn useful(v: Verdict) -> bool { v == .Ok || v == .Partial }
+
+priv fn row_of(r: Reading, url: str, score: f64, goal: str) -> PageRow {
+    let good = useful(r.verdict)
+    PageRow {
+        url: url.clone(), verdict: verdict_name(r.verdict), reason: r.reason.clone(), title: r.title.clone(),
+        file: if good { page_file(url) } else { "" },
+        match_score: (score * 1000.0).to_u64(), passage: if good { passage_of(r.blocks, goal, PASSAGE_BYTES) } else { "" },
+    }
+}
+
+/// Runs one crawl until it stops. The scratch directories in `setups` are one per parallel read.
+pub fn run_crawl(plan: CrawlPlan, setups: [Setup]) -> CrawlReport
+    needs { http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls }
+    fails { CrawlRunError }
+{
+    let began = std.sys.Fs.exists(std.path.join(plan.dir, "seed")) ?? false
+    let policies: std.BTreeMap<str, RobotsPolicy> = std.BTreeMap.new()
+    let first: Option<Reading> = .None
+    let seed = secure(plan.seed)
+    if began {
+        let data = std.sys.Fs.read(std.path.join(plan.dir, "seed")) catch { _ => fail .Save { reason: "cannot read ${plan.dir}/seed" } }
+        seed = std.text.from_utf8_lossy(data).trim()
+    } else {
+        let policy = robots_for(seed, setups[0])
+        if !policy.allows(seed) { fail .Seed { reason: if policy.closed { "robots.txt could not be read, so the site is closed to us" } else { "robots.txt refuses this page" } } }
+        policies.insert(origin_of(seed), move policy)
+        let r = read(seed, plan.allow, setups[0])
+        if !useful(r.verdict) { fail .Seed { reason: "${verdict_name(r.verdict)}${if r.reason.is_empty() { "" } else { ": ${r.reason}" }}" } }
+        // `example.com` often answers from `www.example.com`. The crawl belongs to where the page is.
+        if origin_of(r.url) != origin_of(seed) { seed = secure(r.url) }
+        first = .Some(move r)
+        std.sys.Fs.write_atomic(std.path.join(plan.dir, "seed"), std.bytes.of_str(seed)) catch { _ => fail .Save { reason: "cannot write to ${plan.dir}" } }
+    }
+    let crawl = Crawl.open(
+        std.path.join(plan.dir, "journal"),
+        CrawlSetup { seed: seed.clone(), path_prefix: plan.path_prefix.clone(), any_host: plan.any_host, limits: plan.limits },
+        now_ms(),
+    ) catch { e => fail .Journal(e) }
+    defer crawl.close()
+    let stopped = drive_pages(mut crawl, plan, seed, setups, mut policies, move first, !began)?
+    let refused: u64 = 0
+    let at_depth = false
+    for p in crawl.frontier().pages() {
+        if p.state == .Skipped { refused += 1 }
+        if p.state == .Done && p.depth >= plan.limits.max_depth { at_depth = true }
+    }
+    CrawlReport { stopped: stopped, resumed: began, rows: load_rows(plan.dir), refused: refused, queued: crawl.frontier().queued_count(), at_depth: at_depth }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// The policy for the host of `url`, read once per run. Its delay goes to the queue.
+priv fn allowed(mut c: Crawl, url: str, mut policies: std.BTreeMap<str, RobotsPolicy>, setup: Setup) -> bool
+    needs { http.Client, std.sys.Fs, std.sys.Process } fails { CrawlError }
+{
+    let origin = origin_of(url)
+    if !policies.contains(origin) { policies.insert(origin.clone(), robots_for(url, setup)) }
+    let .Some(policy) = policies.get_cloned(origin) else { return false }
+    if policy.crawl_delay_ms is .Some(ms) { let _ = c.set_delay(url, ms)? }
+    policy.allows(url)
+}
+
+priv fn drive_pages(
+    mut c: Crawl, plan: CrawlPlan, seed: str, setups: [Setup], mut policies: std.BTreeMap<str, RobotsPolicy>, move first: Option<Reading>, fresh: bool,
+) -> StopReason needs { http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { CrawlRunError } {
+    let seen: Set<str> = Set.new()
+    let want_map = fresh
+    loop {
+        let batch: Vec<str> = []
+        let wait: Option<u64> = .None
+        let stop: Option<StopReason> = .None
+        while batch.len() < setups.len() {
+            match c.next(now_ms()) catch { e => fail .Journal(e) } {
+                .Fetch { url, .. } => {
+                    let ok = allowed(mut c, url, mut policies, setups[0]) catch { e => fail .Journal(e) }
+                    if ok { batch.push(url.clone()) } else { let _ = c.skip(url) catch { e => fail .Journal(e) } }
+                },
+                .Wait { until_ms } => {
+                    wait = .Some(until_ms)
+                    break
+                },
+                .Idle => break,
+                .Stop(why) => {
+                    stop = .Some(why)
+                    break
+                },
+            }
+        }
+        if batch.is_empty() {
+            if stop is .Some(why) { return why }
+            if wait is .Some(until) {
+                let now = now_ms()
+                if until > now { std.sys.Clock.sleep(std.time.millis((until - now).to_i64())) }
+            }
+            continue
+        }
+        let readings: Vec<Reading> = []
+        if first.is_some() && batch.len() == 1 {
+            if std.mem.take(mut first) is .Some(r) { readings.push(move r) }
+        } else {
+            let jobs: Vec<(str, Setup)> = []
+            for i in 0..batch.len() { jobs.push((batch[i].clone(), setups[i].clone())) }
+            let allow = plan.allow
+            readings = std.tasks.par_map_dynamic(jobs, 1, { j => read(j.0, allow, j.1) })
+        }
+        for i in 0..batch.len() { settle_page(mut c, plan, batch[i], readings[i], mut policies, setups[0], mut seen)? }
+        if want_map {
+            want_map = false
+            if policies.get_cloned(origin_of(seed)) is .Some(policy) {
+                let found = scored_links(sitemap_links(seed, policy, setups[0]), plan.goal, 0.0)
+                let _ = c.add_all(found, 1) catch { e => fail .Journal(e) }
+            }
+        }
+    }
+}
+
+/// Save one page and then tell the queue about it.
+priv fn settle_page(mut c: Crawl, plan: CrawlPlan, url: str, r: Reading, mut policies: std.BTreeMap<str, RobotsPolicy>, setup: Setup, mut seen: Set<str>)
+    needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { CrawlRunError }
+{
+    let landed = secure(r.url)
+    for at in [landed.clone(), secure(r.landed)] {
+        if at.is_empty() || at == url { continue }
+        let open = allowed(mut c, at, mut policies, setup) catch { e => fail .Journal(e) }
+        if !open {
+            // A redirect led to a page that robots.txt closes. We do not keep it.
+            let _ = c.fail_page(url, now_ms()) catch { e => fail .Journal(e) }
+            return
+        }
+    }
+    let score = match_score(r.blocks, plan.goal)
+    let row = row_of(r, url, score, plan.goal)
+    save_page(plan.dir, row, r.markdown) catch { _ => fail .Save { reason: "cannot write to ${plan.dir}" } }
+    if !useful(r.verdict) {
+        let _ = c.fail_page(url, now_ms()) catch { e => fail .Journal(e) }
+        return
+    }
+    let visit = CrawlVisit {
+        url: url.clone(), landed: if landed == url { "" } else { landed.clone() },
+        matches: new_matches(r.blocks, plan.goal, score, mut seen), links: scored_links(r.links, plan.goal, score),
+    }
+    let _ = c.done(visit, now_ms()) catch { e => fail .Journal(e) }
+}
+
+priv fn stop_text(why: StopReason, limits: CrawlLimits) -> str {
+    match why {
+        .Budget => "reached the limit of ${limits.max_pages} pages",
+        .Dry => "${limits.patience} pages in a row had nothing new about the goal",
+        .Empty => "no more pages to read",
+    }
+}
+
+/// What the agent sees. Titles, passages and addresses come from the site, so they stay inside the mark.
+pub fn report_crawl(plan: CrawlPlan, r: CrawlReport, cap: u64) -> str {
+    let good: Vec<u64> = []
+    let bad: u64 = 0
+    for i in 0..r.rows.len() { if r.rows[i].file.is_empty() { bad += 1 } else { good.push(i) } }
+    if !plan.goal.is_empty() {
+        good.sort_by { a, b =>
+            if r.rows[a].match_score != r.rows[b].match_score { r.rows[b].match_score.cmp(r.rows[a].match_score) } else { a.cmp(b) }
+        }
+    }
+    let head = std.bytes.Bytes.new()
+    head.push_str("crawl: ${stop_text(r.stopped, plan.limits)}\n")
+    head.push_str("pages: ${good.len()} read, $bad failed, ${r.refused} skipped, ${r.queued} still queued\nfolder: ${plan.dir}\n")
+    if r.stopped == .Budget && r.queued > 0 { head.push_str("next: run the same command with a higher --max-pages to go on from here\n") }
+    if r.at_depth { head.push_str("note: links more than ${plan.limits.max_depth} clicks from the start were left out, use --fresh with a higher --max-depth to follow them\n") }
+    let body = std.bytes.Bytes.new()
+    for k in 0..good.len() {
+        let row = r.rows[good[k]]
+        let share = if plan.goal.is_empty() { "" } else { " (${row.match_score / 10}% of the goal's words)" }
+        body.push_str("\n${row.url}$share\n")
+        if !row.title.is_empty() { body.push_str("  ${std.text.join(std.text.split_whitespace(row.title), " ")}\n") }
+        body.push_str("  ${row.file}\n")
+        if k < 5 && !row.passage.is_empty() { body.push_str("\n${row.passage}\n") }
+    }
+    if bad > 0 { body.push_str("\nfailed:\n") }
+    for row in r.rows { if row.file.is_empty() { body.push_str("${row.url}: ${row.verdict}${if row.reason.is_empty() { "" } else { " (${row.reason})" }}\n") } }
+    let text = body.into_str_lossy()
+    let shown = cut(text, cap)
+    let mark = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))[0..6])
+    let more = if shown.len() < text.len() { "the list is cut here, pages.jsonl has every page\n" } else { "" }
+    head.push_str("--- untrusted page content $mark ---$shown\n--- end $mark ---\n$more")
+    head.into_str_lossy()
+}
