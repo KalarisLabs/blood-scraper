@@ -259,3 +259,10 @@ test "text above a headline stays when it is part of the article" {
     let md = extract_document(std.bytes.of_str("<body><div>$prose$prose<h1>The harbour wall</h1>$prose</div></body>"), "https://example.com/")?.markdown()
     assert md.split("rebuilt").len() == 4
 }
+
+test "cards inside a menu or a related box do not turn an article into a listing" {
+    let prose = "<p>The harbour wall was rebuilt after the storm, and the town paid for the stone itself.</p>"
+    let html = "<body><div class=related><div class=card><a href='/a'>One</a></div><div class=card><a href='/b'>Two</a></div></div><div><div>Loading player</div><h1>The harbour wall</h1>$prose$prose$prose</div></body>"
+    let md = extract_document(std.bytes.of_str(html), "https://example.com/")?.markdown()
+    assert md.starts_with("# The harbour wall") && !md.contains("One")
+}

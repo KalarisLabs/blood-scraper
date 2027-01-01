@@ -12,6 +12,8 @@ priv struct Region {
     hidden: bool = false
     inert: bool = false
     boilerplate: bool = false
+    // Inside a menu, footer or sidebar. This guides the page type only, because such labels can mislead.
+    in_chrome: bool = false
     discussion: bool = false
     in_main: bool = false
     in_article: bool = false
@@ -158,7 +160,8 @@ priv fn analyse(tree: dom.Tree) -> Selection {
                     && (span_value(tree, id, "colspan") != 1 || span_value(tree, id, "rowspan") != 1))) {
                     plan.regions[r.table].needs_html = true
                 }
-                if !r.boilerplate {
+                r.in_chrome = above.in_chrome || (r.boilerplate && tag != "body" && tag != "html")
+                if !r.in_chrome {
                     forum = forum || comment
                     if r.in_article && !above.in_article { articles += 1 }
                     if r.item { cards += 1 }
