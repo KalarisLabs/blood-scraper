@@ -76,7 +76,9 @@ One call takes up to 10 URLs and loads them in parallel. Long pages are cut to f
 blood-scraper crawl --goal "crawl delay robots" --path /en/latest --max-pages 30 https://docs.scrapy.org/en/latest/
 ```
 
-The crawl follows the links that look closest to the goal, reports the best passages, and saves every page as Markdown. It obeys robots.txt and waits between requests. Run the same command again to continue. In our test on a local 1,000-page site, we killed the crawl 18 times, and it still read all 1,000 pages.
+The crawl follows the links that look closest to the goal, reports the best passages, and saves every page as Markdown. It checks robots.txt before every plain request, redirects included, and waits between requests to the same site. When a page needs the browser, the page's own scripts can load other addresses, as they do for any visitor.
+
+Run the same command again to continue. In our test on a local 1,000-page site, we killed the crawl 13 times. It still saved all 1,000 pages with the right text, and fetched 5 of them twice.
 
 | Agent | Skill folder | Status |
 |---|---|---|

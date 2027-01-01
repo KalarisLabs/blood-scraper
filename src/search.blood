@@ -195,6 +195,29 @@ pub fn select_blocks(blocks: [Block], query: str, budget_bytes: u64) -> Vec<u64>
     selected
 }
 
+/// About `budget_bytes` of `block` around the first word of the query, for a block that is too large to show.
+pub fn excerpt(block: str, query: str, budget_bytes: u64) -> str {
+    if block.len() <= budget_bytes { return block.clone() }
+    let terms = query_terms(query)
+    let bytes = std.bytes.of_str(block)
+    let at: u64 = 0
+    let hit: u64 = 0
+    while at < bytes.len() {
+        while at < bytes.len() && bytes[at] <= 0x20 { at += 1 }
+        let from = at
+        while at < bytes.len() && bytes[at] > 0x20 { at += 1 }
+        let found = false
+        for word in tokenize(block[from..at]) { if terms.contains(stem(word)) { found = true } }
+        if found {
+            hit = from
+            break
+        }
+    }
+    let start = block.floor_char_boundary(hit.saturating_sub(budget_bytes / 4))
+    let end = block.floor_char_boundary(std.num.min(start + budget_bytes, block.len()))
+    block[start..end].clone()
+}
+
 /// The part of a URL after its host. The host is the same for a whole crawl.
 priv fn after_host(url: str) -> str {
     let from = try { url.find("://")? + 3 } catch { std.NotFound { .. } => 0 }

@@ -112,8 +112,9 @@ src/                                  the engine
 ## Safety
 
 - Certificate checks are always on.
-- Private and local addresses are refused unless the user passes a flag.
-- Crawls follow robots.txt and limit the request rate per site.
+- Private and local addresses are refused. There is no flag to allow them.
+- Our own code follows redirects, one at a time. A crawl checks scope, robots.txt and the delay before each one.
+- The browser checks addresses for every request a page makes. It does not apply robots.txt to the page's own scripts.
 - `Session` needs a flag and a list of allowed domains for each run. It never exports cookies.
 - Page text is wrapped in a random marker and labelled untrusted.
 

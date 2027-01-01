@@ -12,6 +12,8 @@ pub struct Capture {
     pub step: Step
     /// Where the document is now. Scripts can change it. Relative links resolve against it.
     pub url: str
+    /// Where the response redirects to, when [[Setup]] says not to follow. Always `https`, or empty.
+    pub next: str = ""
     /// The URL of the response that produced the document, when the step knows it.
     pub landed: str = ""
     pub status: u16
@@ -30,6 +32,8 @@ pub struct Setup {
     pub browser: Option<str>
     /// Scratch space, deleted when the run ends.
     pub dir: str
+    /// Follow redirects. A crawl does not: it checks each address against its own rules first.
+    pub follow: bool = true
 }
 
 /// A step that produced no page.
@@ -61,29 +65,44 @@ pub fn proxy_set() -> bool needs { std.sys.Env } {
     false
 }
 
-/// Fetch with Blood's own client.
+/// Redirects followed for one page.
+pub const MAX_REDIRECTS: u64 = 5
+
+/// Fetch with Blood's own client, which refuses private addresses and checks certificates.
+pub fn capture_http(url: str, setup: Setup) -> Capture needs { http.Client } fails { Failure } {
+    let at = url.clone()
+    for _ in 0..(MAX_REDIRECTS + 1) {
+        let c = request_http(at, setup)?
+        if c.next.is_empty() || !setup.follow { return c }
+        at = c.next.clone()
+    }
+    fail Failure { fault: .Refused, detail: "more than $MAX_REDIRECTS redirects" }
+}
+
+/// Fetch with the system `curl`, which also verifies certificates and honours proxy variables.
+pub fn capture_curl(url: str, setup: Setup) -> Capture needs { std.sys.Process, std.sys.Fs, http.HostLookup } fails { Failure } {
+    let at = url.clone()
+    for _ in 0..(MAX_REDIRECTS + 1) {
+        let c = request_curl(at, setup)?
+        if c.next.is_empty() || !setup.follow { return c }
+        at = c.next.clone()
+    }
+    fail Failure { fault: .Refused, detail: "more than $MAX_REDIRECTS redirects" }
+}
+
+/// Where a response sends us, or an empty string.
 ///
 /// Many `https` sites redirect to their own `http` address, often only to add a slash. We never send a
 /// request in clear text, so we ask for that address over `https` instead.
-pub fn capture_http(url: str, setup: Setup) -> Capture needs { http.Client } fails { Failure } {
-    let at = url.clone()
-    let left: u64 = 3
-    loop {
-        let secure_at: Option<str> = .None
-        let got: Result<Capture, Failure> = try request_page(at, setup, mut secure_at)
-        if secure_at is .Some(next) {
-            if left > 0 && next != at {
-                left -= 1
-                at = next
-                continue
-            }
-        }
-        return got?
-    }
+priv fn redirect_target(status: u16, location: str, at: str) -> str {
+    if !(status == 301 || status == 302 || status == 303 || status == 307 || status == 308) || location.is_empty() { return "" }
+    let to = std.url.resolve(at, location.trim()) catch { std.Malformed { .. } => return "" }
+    let href = to.href()
+    if href.starts_with("http://") { return "https://${href[7..href.len()]}" }
+    if href.starts_with("https://") { href } else { "" }
 }
 
-/// One request with its redirects. `secure_at` gets the `https` form of an `http` redirect target.
-priv fn request_page(url: str, setup: Setup, mut secure_at: Option<str>) -> Capture needs { http.Client } fails { Failure } {
+priv fn request_http(url: str, setup: Setup) -> Capture needs { http.Client } fails { Failure } {
     if setup.proxy { fail Failure { fault: .Unsupported, detail: "a proxy is set" } }
     let req = try {
         http.ClientRequest.get(url)
@@ -97,7 +116,8 @@ priv fn request_page(url: str, setup: Setup, mut secure_at: Option<str>) -> Capt
     match move got {
         .Ok(r) => Capture {
             step: .Http,
-            url: if r.url.is_empty() { url.clone() } else { r.url.clone() },
+            url: url.clone(),
+            next: redirect_target(r.status, r.header("location") ?? "", url),
             status: r.status,
             content_type: r.header("content-type") ?? "",
             challenged: (r.header("cf-mitigated") ?? "") == "challenge",
@@ -106,10 +126,6 @@ priv fn request_page(url: str, setup: Setup, mut secure_at: Option<str>) -> Capt
         .Err(e) => {
             let detail = e.describe()
             match e {
-                .Request { kind: .Downgrade { target }, .. } => {
-                    if target.starts_with("http://") { secure_at = .Some("https://${target[7..target.len()]}") }
-                    fail Failure { fault: .Refused, detail: detail }
-                },
                 .Request { kind, .. } => fail Failure { fault: request_fault(kind), detail: detail },
                 .Response { kind, .. } => fail Failure { fault: if kind is .BodyTooLarge { .. } { .TooLarge } else { .Connect }, detail: detail },
             }
@@ -117,13 +133,46 @@ priv fn request_page(url: str, setup: Setup, mut secure_at: Option<str>) -> Capt
     }
 }
 
-/// Fetch with the system `curl`, which also verifies certificates and honours proxy variables.
-pub fn capture_curl(url: str, setup: Setup) -> Capture needs { std.sys.Process, std.sys.Fs } fails { Failure } {
+/// The public addresses of the host of `url`, for curl to use instead of looking the name up again.
+///
+/// Behind a proxy a name may be unknown here, and then the proxy decides where it leads. Every address
+/// that we can see is checked.
+priv fn checked_addresses(url: str, setup: Setup) -> Option<str> needs { http.HostLookup } fails { Failure } {
+    match gate(url, "Document", .None) {
+        .Allow => .None,
+        .Skip => fail Failure { fault: .Refused, detail: "the URL is not a page" },
+        .Refuse { why } => fail Failure { fault: .Refused, detail: why.clone() },
+        .Lookup { host } => {
+            let found: Result<Vec<str>, http.FetchError> = try http.HostLookup.resolve(host)
+            let .Ok(addrs) = move found else {
+                if setup.proxy { return .None }
+                fail Failure { fault: .Dns, detail: "$host was not found" }
+            }
+            let why = closed_reason(host, addrs)
+            if !why.is_empty() { fail Failure { fault: .Refused, detail: why } }
+            let list: Vec<str> = []
+            for a in addrs { list.push(if a.contains(":") { "[$a]" } else { a.clone() }) }
+            let u = std.url.parse(url) catch { std.Malformed { .. } => fail Failure { fault: .Refused, detail: "the URL is malformed" } }
+            .Some("$host:${(u.port ?? 443).to_u64()}:${std.text.join(list, ",")}")
+        },
+    }
+}
+
+priv fn request_curl(url: str, setup: Setup) -> Capture needs { std.sys.Process, std.sys.Fs, http.HostLookup } fails { Failure } {
+    let pin = checked_addresses(url, setup)?
     let file = std.path.join(setup.dir, "curl-body")
     let cmd = std.sys.command("curl")
-    for a in ["-sS", "-L", "--proto", "=https", "--max-redirs", "5", "-m", "15", "--max-filesize", "8388608", "--compressed", "-A", USER_AGENT, "-o", file.clone(), "-w", "%{http_code}\n%{url_effective}\n%{content_type}\n", "--", url.clone()] {
+    // `-q` first, so that a user's curlrc cannot add `-L` or `-k`. `--globoff` keeps `{a,b}` one URL.
+    for a in ["-q", "-sS", "--globoff", "--proto", "=https", "-m", "15", "--max-filesize", "8388608", "--compressed", "-A", USER_AGENT, "-H", "Accept: $ACCEPT", "-o", file.clone(), "-w", "%{http_code}\n%{redirect_url}\n%header{cf-mitigated}\n%{content_type}\n"] {
         std.sys.arg(mut cmd, a)
     }
+    if pin is .Some(p) {
+        std.sys.arg(mut cmd, "--resolve")
+        std.sys.arg(mut cmd, p)
+    }
+    std.sys.arg(mut cmd, "--")
+    std.sys.arg(mut cmd, url)
+    std.sys.Fs.write_atomic(file, []) catch { _ => fail Failure { fault: .Connect, detail: "cannot write to the scratch directory" } }
     let out = std.sys.Process.run_status(cmd) catch { _ => fail Failure { fault: .Unsupported, detail: "curl is not installed" } }
     match out.status {
         .Code { code } => {
@@ -135,9 +184,12 @@ pub fn capture_curl(url: str, setup: Setup) -> Capture needs { std.sys.Process, 
         _ => fail Failure { fault: .Connect, detail: "curl was stopped" },
     }
     let lines = out.stdout.lines()
-    let status = std.num.parse_u64(lines.get(0) ?? "") ?? 0
+    let status = (std.num.parse_u64(lines.get(0) ?? "") ?? 0).to_u16()
     let body = std.sys.Fs.read(file) catch { _ => fail Failure { fault: .Connect, detail: "curl wrote no body" } }
-    Capture { step: .Curl, url: lines.get(1) ?? url.clone(), status: status.to_u16(), content_type: lines.get(2) ?? "", body: move body }
+    Capture {
+        step: .Curl, url: url.clone(), next: redirect_target(status, lines.get(1) ?? "", url), status: status,
+        content_type: lines.get(3) ?? "", challenged: (lines.get(2) ?? "") == "challenge", body: move body,
+    }
 }
 
 /// The first Chromium browser found, or the one in `BLOOD_SCRAPER_BROWSER`.

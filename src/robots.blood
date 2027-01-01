@@ -135,15 +135,11 @@ pub fn RobotsPolicy.allows(p: RobotsPolicy, url: str) -> bool {
     if path == "/robots.txt" { return true }
     let best: u64 = 0
     let allowed = true
-    // With a query, rules match in the form where `%2F` and `/` are one byte, so they are measured in it.
-    let in_query = path.contains("?")
     for rule in p.rules {
-        let size: u64 = if in_query { in_query_form(rule.path).len() } else { rule.path.len() }
+        let .Some(size) = pattern_size(rule.path, path) else { continue }
         if size < best || (size == best && !rule.allow) { continue }
-        if pattern_matches(rule.path, path) {
-            best = size
-            allowed = rule.allow
-        }
+        best = size
+        allowed = rule.allow
     }
     allowed
 }
@@ -260,47 +256,54 @@ priv fn comparison_form(s: [u8], pattern: bool) -> str {
 /// A rule's text as it reads past the `?` of a URL, where `/` and `:` are written plain.
 priv fn in_query_form(part: str) -> str { part.replace("%2F", "/").replace("%3A", ":") }
 
-/// Where the leftmost match of `part` that starts at or after `from` ends. `query` is the position
+/// Where a part of a rule matched: the end in the path, and the bytes that the part counts for.
+@derive(Copy)
+priv struct PartMatch { end: u64, size: u64 }
+
+/// The leftmost match of `part` that starts at or after `from`. `query` is the position
 /// of the `?` in `path`, or the length of `path`. Past it, `%2F` and `%3A` in a rule mean `/` and `:`.
-priv fn find_part(part: str, path: str, from: u64, query: u64) -> Option<u64> {
+priv fn find_part(part: str, path: str, from: u64, query: u64) -> Option<PartMatch> {
     let size: u64 = part.len()
     // Entirely before the `?`.
     let early: Result<u64, std.NotFound> = try path.find_from(part, from)
-    if early is .Ok(at) && at + size <= query { return .Some(at + size) }
+    if early is .Ok(at) && at + size <= query { return .Some(PartMatch { end: at + size, size: size }) }
     if query == path.len() { return .None }
     // Across it.
     let mark: Result<u64, std.NotFound> = try part.find_from("?", 0)
     if mark is .Ok(k) && query >= from + k {
         let tail = in_query_form(part[(k + 1)..].clone())
         if path[(query - k)..query] == part[0..k] && path[(query + 1)..].starts_with(tail) {
-            return .Some(query + 1 + tail.len())
+            return .Some(PartMatch { end: query + 1 + tail.len(), size: k + 1 + tail.len() })
         }
     }
     // Entirely after it.
     let loose = in_query_form(part)
     let late: Result<u64, std.NotFound> = try path.find_from(loose, std.num.max(from, query + 1))
-    if late is .Ok(at) { return .Some(at + loose.len()) }
+    if late is .Ok(at) { return .Some(PartMatch { end: at + loose.len(), size: loose.len() }) }
     .None
 }
 
-/// Whether a match of `part` that starts at or after `from` ends where `path` ends.
-priv fn ends_with_part(part: str, path: str, from: u64, query: u64) -> bool {
+/// The bytes that `part` counts for, if a match that starts at or after `from` ends where `path` ends.
+priv fn ends_with_part(part: str, path: str, from: u64, query: u64) -> Option<u64> {
     let end: u64 = path.len()
     let size: u64 = part.len()
-    if size == 0 { return true }
-    if query == end { return end >= from + size && path.ends_with(part) }
+    if size == 0 { return .Some(0) }
+    if query == end { return if end >= from + size && path.ends_with(part) { .Some(size) } else { .None } }
     let mark: Result<u64, std.NotFound> = try part.find_from("?", 0)
     if mark is .Ok(k) && query >= from + k {
         let tail = in_query_form(part[(k + 1)..].clone())
-        if path[(query - k)..query] == part[0..k] && path[(query + 1)..] == tail { return true }
+        if path[(query - k)..query] == part[0..k] && path[(query + 1)..] == tail { return .Some(k + 1 + tail.len()) }
     }
     let loose = in_query_form(part)
-    end >= std.num.max(from, query + 1) + loose.len() && path.ends_with(loose)
+    if end >= std.num.max(from, query + 1) + loose.len() && path.ends_with(loose) { .Some(loose.len()) } else { .None }
 }
 
 /// `pattern` and `path` are in comparison form. The pattern matches from the start of the path.
 /// Taking the leftmost match of each part between `*`s is enough, so this never backtracks.
-priv fn pattern_matches(pattern: str, path: str) -> bool {
+///
+/// The result is how specific the match is, in bytes. `%2F` counts as three where the rule matched before
+/// the `?`, and as one after it, because only there do `%2F` and `/` mean the same.
+priv fn pattern_size(pattern: str, path: str) -> Option<u64> {
     let anchored = pattern.ends_with("$")
     let body = if anchored { pattern[0..(pattern.len() - 1)].clone() } else { pattern.clone() }
     let parts = body.split("*")
@@ -309,20 +312,28 @@ priv fn pattern_matches(pattern: str, path: str) -> bool {
     let query: u64 = if mark is .Ok(q) { q } else { path.len() }
     // The first part starts at 0, which is before any `?`.
     let at: u64 = 0
+    let total: u64 = count - 1 + if anchored { 1 } else { 0 }
     if path.starts_with(parts[0]) && parts[0].len() <= query {
         at = parts[0].len()
+        total += at
     } else {
         let split: Result<u64, std.NotFound> = try parts[0].find_from("?", 0)
-        let .Ok(k) = split else { return false }
-        if query == path.len() || k != query || path[0..k] != parts[0][0..k] { return false }
+        let .Ok(k) = split else { return .None }
+        if query == path.len() || k != query || path[0..k] != parts[0][0..k] { return .None }
         let tail = in_query_form(parts[0][(k + 1)..].clone())
-        if !path[(query + 1)..].starts_with(tail) { return false }
+        if !path[(query + 1)..].starts_with(tail) { return .None }
         at = query + 1 + tail.len()
+        total += at
     }
     for i in 1..count {
-        if anchored && i + 1 == count { return ends_with_part(parts[i], path, at, query) }
+        if anchored && i + 1 == count {
+            let .Some(last) = ends_with_part(parts[i], path, at, query) else { return .None }
+            return .Some(total + last)
+        }
         if parts[i].len() == 0 { continue }
-        if find_part(parts[i], path, at, query) is .Some(next) { at = next } else { return false }
+        let .Some(m) = find_part(parts[i], path, at, query) else { return .None }
+        at = m.end
+        total += m.size
     }
-    !anchored || at == path.len()
+    if !anchored || at == path.len() { .Some(total) } else { .None }
 }

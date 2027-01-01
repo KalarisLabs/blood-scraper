@@ -50,6 +50,8 @@ pub struct CrawlPage {
     /// The order in which pages were found. It breaks ties.
     pub seq: u64
     pub attempts: u64 = 0
+    /// The page that this one is another name for. Empty for a page that was skipped for itself.
+    pub alias_of: str = ""
 }
 
 /// A link found on a page, with the score the ranking gave it.
@@ -89,7 +91,10 @@ pub enum CrawlEvent {
     Take { url: str }
     /// `landed` is where redirects ended, or empty. `landed_host` is the host asked for it, which is
     /// known even when the URL is too long to queue.
-    Done { url: str, matches: u64, landed: str, landed_host: str }
+    /// `deep` and `full` tell whether links were left out so far by the depth limit or a full queue.
+    Done { url: str, matches: u64, landed: str, landed_host: str, deep: bool, full: bool }
+    /// `url` is about to be finished as another name for `of`. If the crash comes first, it is queued again.
+    Alias { url: str, of: str }
     Fail { url: str }
     Skip { url: str }
     Delay { host: str, ms: u64 }
@@ -129,6 +134,10 @@ pub struct Frontier {
     /// Pages skipped while waiting to be started again. They keep their place in the budget.
     priv charged: u64 = 0
     priv dry: u64 = 0
+    /// Links were left out because they were too deep.
+    pub deep: bool = false
+    /// Links were left out because the queue was full.
+    pub full: bool = false
 }
 
 pub fn Frontier.new(scope: CrawlScope, limits: CrawlLimits) -> Frontier {
@@ -225,7 +234,11 @@ priv fn worst_queued(f: Frontier) -> Option<u64> {
 }
 
 priv fn apply_add(mut f: Frontier, url: str, depth: u64, score: u64) -> bool {
-    if depth > f.limits.max_depth || !f.scope.contains(url) { return false }
+    if !f.scope.contains(url) { return false }
+    if depth > f.limits.max_depth {
+        if index_of(f, url).is_none() { f.deep = true }
+        return false
+    }
     if index_of(f, url) is .Some(i) {
         // A queued page takes the best score and the shortest path seen for it.
         if f.entries[i].state != .Queued { return false }
@@ -240,6 +253,7 @@ priv fn apply_add(mut f: Frontier, url: str, depth: u64, score: u64) -> bool {
         f.queued += 1
     } else {
         // A full queue keeps the better page.
+        f.full = true
         let .Some(w) = worst_queued(f) else { return false }
         if score < f.entries[w].score || (score == f.entries[w].score && depth >= f.entries[w].depth) { return false }
         let _ = f.index.remove(f.entries[w].url)
@@ -304,6 +318,7 @@ priv fn drop_beyond_limits(mut f: Frontier) {
         if p.state == .Queued && p.attempts == 0 {
             let beyond = if bar is .Some(b) { (std.u64.MAX - p.score, p.depth, p.seq) >= b } else { false }
             if p.depth > f.limits.max_depth || beyond {
+                if beyond { f.full = true } else { f.deep = true }
                 dropped += 1
                 continue
             }
@@ -329,18 +344,30 @@ pub fn Frontier.apply(mut f: Frontier, event: CrawlEvent) -> bool {
             mark_requested(mut f, f.entries[i].host.clone())
             true
         },
-        .Done { url, matches, landed, landed_host } => {
+        .Done { url, matches, landed, landed_host, deep, full } => {
             if !finish(mut f, url, .Done) { return false }
+            f.deep = f.deep || deep
+            f.full = f.full || full
             f.dry = if matches == 0 { f.dry + 1 } else { 0 }
             if !landed_host.is_empty() { mark_requested(mut f, landed_host) }
             if !landed.is_empty() && landed != url {
                 // Another name for this page. A fetch of it that is in progress is left to finish.
-                if !is_active(f, landed) { let _ = apply_skip(mut f, landed) }
+                if !is_active(f, landed) {
+                    let _ = apply_skip(mut f, landed)
+                    if index_of(f, landed) is .Some(i) { if f.entries[i].state == .Skipped { f.entries[i].alias_of = url.clone() } }
+                }
             }
             true
         },
         .Fail { url } => finish(mut f, url, .Failed),
         .Skip { url } => apply_skip(mut f, url),
+        .Alias { url, of } => {
+            let .Some(i) = index_of(f, url) else { return false }
+            if f.entries[i].state != .Queued { return false }
+            move_to(mut f, i, .Skipped)
+            f.entries[i].alias_of = of.clone()
+            true
+        },
         .Delay { host, ms } => {
             let pace = pace_of(f, host)
             if ms == pace.asked_ms { return false }
@@ -357,6 +384,11 @@ pub fn Frontier.apply(mut f: Frontier, event: CrawlEvent) -> bool {
         },
         .Recover => {
             if f.active == 0 { return false }
+            for i in 0..f.entries.len() {
+                if f.entries[i].state != .Skipped || f.entries[i].alias_of.is_empty() || !is_active(f, f.entries[i].alias_of) { continue }
+                f.entries[i].alias_of = ""
+                move_to(mut f, i, .Queued)
+            }
             for i in 0..f.entries.len() {
                 if f.entries[i].state != .Active { continue }
                 move_to(mut f, i, if f.entries[i].attempts >= CRAWL_PAGE_ATTEMPTS { .Failed } else { .Queued })
@@ -442,7 +474,7 @@ priv fn rest(mut f: Frontier, host: str, now_ms: u64) {
 
 /// Finish a page in progress and pace the hosts that were asked. URLs must already be normalised.
 priv fn finish_page(mut f: Frontier, url: str, matches: u64, landed: str, landed_host: str, now_ms: u64) -> bool {
-    if !f.apply(.Done { url: url.clone(), matches: matches, landed: landed.clone(), landed_host: landed_host.clone() }) { return false }
+    if !f.apply(.Done { url: url.clone(), matches: matches, landed: landed.clone(), landed_host: landed_host.clone(), deep: f.deep, full: f.full }) { return false }
     rest(mut f, host_of(url), now_ms)
     if !landed_host.is_empty() { rest(mut f, landed_host, now_ms) }
     true

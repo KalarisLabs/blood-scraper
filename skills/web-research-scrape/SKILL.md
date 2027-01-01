@@ -31,6 +31,7 @@ blood-scraper crawl --goal "rate limit quota requests" --path /docs --max-pages 
 - The default is 50 pages with 300 ms between requests. Start small. It obeys robots.txt.
 - The report shows the best passages of five pages, and lists the rest as files. Search those files before you fetch anything again.
 - Run the same command again to continue, for example with a higher `--max-pages`. Use `--fresh` to start over.
+- `read every page it found` does not always mean the whole site. Read the `note:` lines: they say when links or sitemap entries were left out.
 
 ## Check the verdict before you use the text
 

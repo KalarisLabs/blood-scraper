@@ -20,6 +20,8 @@ pub struct Reading {
     pub hidden: u64 = 0
     pub blocks: Vec<Block> = []
     pub links: Vec<Link> = []
+    /// Where the page redirects to, when redirects are not followed.
+    pub moved: str = ""
     /// Earlier and later steps, for the report.
     pub trail: Vec<str> = []
 }
@@ -51,8 +53,68 @@ priv fn whole_or_partial(move j: Judgement, complete: bool) -> Judgement {
     if j.verdict == .Ok && !complete { Judgement { verdict: .Partial, reason: "the page was still loading at the time limit" } } else { j }
 }
 
+/// Bytes of a title, and of a reason that may quote the site.
+priv const TITLE_BYTES: u64 = 300
+priv const REASON_BYTES: u64 = 200
+
+/// `text` without the characters that can move a terminal's cursor or reorder what a reader sees.
+pub fn printable(text: str) -> str {
+    let s = std.bytes.of_str(text)
+    let bytes = s.view_of()
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        if (b < 0x20 && b != '\n' && b != '\t') || b == 0x7F {
+            i += 1
+        } else if b == 0xC2 && i + 1 < bytes.len() && bytes[i + 1] < 0xA0 {
+            // U+0080 to U+009F, more terminal controls.
+            i += 2
+        } else if b == 0xE2 && i + 2 < bytes.len() && ((bytes[i + 1] == 0x80 && bytes[i + 2] >= 0xAA && bytes[i + 2] <= 0xAE) || (bytes[i + 1] == 0x81 && bytes[i + 2] >= 0xA6 && bytes[i + 2] <= 0xA9)) {
+            // U+202A to U+202E and U+2066 to U+2069, which reorder text.
+            i += 3
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out.into_str_lossy()
+}
+
+/// `text` on one line of at most `cap` bytes.
+pub fn one_line(text: str, cap: u64) -> str {
+    let line = std.text.join(std.text.split_whitespace(printable(text)), " ")
+    if line.len() <= cap { line } else { "${line[0..line.floor_char_boundary(cap)]}..." }
+}
+
+/// A line that `text` does not contain, so that text cannot pretend to end where it does not.
+priv fn fence_of(text: str) -> str {
+    let mark = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))[0..6])
+    while text.contains(mark) { mark = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(mark))[0..6]) }
+    mark
+}
+
+/// A content type without its parameters, which can hold any text.
+priv fn media_type(kind: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(std.text.ascii_lower_str(kind.split(";").get(0) ?? "")) {
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '/' || b == '+' || b == '.' || b == '-' { out.push_byte(b) }
+    }
+    one_line(out.into_str_lossy(), 60)
+}
+
 /// Turn a capture into a reading. Pure, so recorded pages can test it.
 pub fn assess(c: Capture) -> Reading {
+    let r = assess_raw(c)
+    r.moved = c.next.clone()
+    r.title = one_line(r.title, TITLE_BYTES)
+    r.reason = one_line(r.reason, REASON_BYTES)
+    r.markdown = printable(r.markdown)
+    for i in 0..r.blocks.len() { r.blocks[i].markdown = printable(r.blocks[i].markdown) }
+    r
+}
+
+priv fn assess_raw(c: Capture) -> Reading {
     let moved = !c.landed.is_empty() && before_hash(c.landed) != before_hash(c.url)
     let blank = Reading { url: c.url.clone(), landed: if moved { c.landed.clone() } else { "" }, step: c.step, verdict: .Ok, reason: "" }
     if judge_status(c.status, c.challenged) is .Some(j) {
@@ -66,11 +128,12 @@ pub fn assess(c: Capture) -> Reading {
         for part in text.split("\n\n") {
             if !part.trim().is_empty() { blocks.push(Block { kind: .Paragraph, trail: "", markdown: part.clone(), origins: [] }) }
         }
-        let j = whole_or_partial(Judgement { verdict: .Ok, reason: "" }, c.complete)
+        let empty = text.trim().is_empty()
+        let j = whole_or_partial(Judgement { verdict: if empty { .Partial } else { .Ok }, reason: if empty { "no text" } else { "" } }, c.complete)
         return Reading { verdict: j.verdict, reason: j.reason.clone(), markdown: move text, blocks: move blocks, ..blank }
     }
     if !(kind.is_empty() || kind.contains("html") || kind.contains("xml")) {
-        return Reading { verdict: .Error(.Format), reason: "cannot read ${c.content_type}", ..blank }
+        return Reading { verdict: .Error(.Format), reason: "cannot read ${media_type(c.content_type)}", ..blank }
     }
     let page = extract(c.body, c.url) catch { _ => return Reading { verdict: .Error(.Format), reason: "the HTML is too large or too deep", ..blank } }
     let j = whole_or_partial(judge_page(page.signals, c.step == .Render), c.complete)
@@ -95,7 +158,7 @@ pub fn read(url: str, allow: Permissions, setup: Setup) -> Reading
         }
         let now = match got {
             .Ok(c) => assess(c),
-            .Err(f) => Reading { url: url.clone(), step: step, verdict: .Error(f.fault), reason: f.detail.clone() },
+            .Err(f) => Reading { url: url.clone(), step: step, verdict: .Error(f.fault), reason: one_line(f.detail, REASON_BYTES) },
         }
         attempts.push(Attempt { step: step, verdict: now.verdict })
         trail.push("${step_name(step)}: ${verdict_name(now.verdict)}${if now.reason.is_empty() { "" } else { " (${now.reason})" }}")
@@ -152,8 +215,8 @@ pub fn report(r: Reading, path: Option<str>, cap: u64, query: str = "") -> str {
     let b = std.bytes.Bytes.new()
     b.push_str("verdict: ${verdict_name(r.verdict)}\n")
     if !r.reason.is_empty() { b.push_str("reason: ${r.reason}\n") }
-    b.push_str("url: ${r.url}\nsteps: ${std.text.join(r.trail, " -> ")}\n")
-    if !r.landed.is_empty() { b.push_str("sent from: ${r.landed}\n") }
+    b.push_str("url: ${one_line(r.url, 2_048)}\nsteps: ${std.text.join(r.trail, " -> ")}\n")
+    if !r.landed.is_empty() { b.push_str("sent from: ${one_line(r.landed, 2_048)}\n") }
     if r.markdown.is_empty() { return b.into_str_lossy() }
     b.push_str("shown: ${shown.len()} of ${r.markdown.len()} bytes\n")
     if !query.is_empty() {
@@ -161,8 +224,7 @@ pub fn report(r: Reading, path: Option<str>, cap: u64, query: str = "") -> str {
     }
     if path is .Some(p) { b.push_str("full copy: $p\n") }
     if r.hidden > 0 { b.push_str("hidden elements left out: ${r.hidden}\n") }
-    let digest = std.crypto.sha256(std.bytes.of_str(r.markdown))
-    let mark = std.enc.hex_str(digest[0..6])
+    let mark = fence_of("${r.title}\n$shown")
     b.push_str("--- untrusted page content $mark ---\n")
     if !r.title.is_empty() { b.push_str("title: ${r.title}\n\n") }
     b.push_str("$shown\n--- end $mark ---\n")
@@ -171,14 +233,22 @@ pub fn report(r: Reading, path: Option<str>, cap: u64, query: str = "") -> str {
 
 priv const USAGE: str = "usage: blood-scraper read [--query WORDS] [--no-browser] URL...\n       blood-scraper crawl [--goal WORDS] [--max-pages N] [--max-depth N] [--path /PREFIX] [--any-host] [--delay MS] [--fresh] [--no-browser] URL\n       blood-scraper doctor\n       blood-scraper version"
 
-priv fn doctor(setup: Setup) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, http.Client } fails { std.sys.IoError } {
-    let net: Result<Capture, Failure> = try capture_http("https://example.com", setup)
-    let reach = match net { .Ok(_) => "ok", .Err(f) => "failed (${f.detail})" }
+/// The page came back. How complete it is says nothing about the network.
+pub fn reached(v: Verdict) -> bool { v == .Ok || v == .Partial || v == .NeedsJs }
+
+/// Print what works here. False when pages cannot be read or saved.
+priv fn doctor(setup: Setup) -> bool
+    needs { std.sys.Env, std.sys.Stdio, http.Client, std.sys.Fs, std.sys.Process, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls }
+    fails { std.sys.IoError } {
+    let r = read("https://example.com", Permissions { render: false }, setup)
+    let good = reached(r.verdict)
+    let reach = if good { if r.step == .Curl { "ok, through curl" } else { "ok" } } else { "failed (${r.reason})" }
     let curl = std.sys.command("curl")
     std.sys.arg(mut curl, "--version")
     let has_curl = try { std.sys.Process.run_status(curl)?.status == .Code { code: 0 } } catch { _ => false }
     let saved = save("doctor.txt", "ok")
     std.sys.Stdio.write_out("network: $reach\ncurl: ${if has_curl { "ok" } else { "missing" }}\nbrowser: ${setup.browser ?? "none found"}\nfull copies: ${saved ?? "cannot write"}\n")?
+    good && saved.is_some()
 }
 
 /// Extract saved HTML without the network. `eval/` scores the extractor with it.
@@ -212,6 +282,7 @@ priv const DEFAULT_DEPTH: u64 = 20
 priv const MAX_PAGES: u64 = 10_000
 priv const DEFAULT_DELAY_MS: u64 = 300
 priv const MIN_DELAY_MS: u64 = 100
+priv const MAX_DELAY_MS: u64 = 3_600_000
 
 /// Read the arguments after `crawl`, or say what is wrong with them.
 pub fn crawl_args(args: [str]) -> Result<CrawlArgs, str> {
@@ -228,6 +299,7 @@ pub fn crawl_args(args: [str]) -> Result<CrawlArgs, str> {
             "--goal" | "--path" | "--max-pages" | "--max-depth" | "--delay" => {
                 if i >= args.len() { return .Err("$a needs a value") }
                 let value = args[i]
+                if value.starts_with("--") { return .Err("$a needs a value, not $value") }
                 i += 1
                 match a {
                     "--goal" => {
@@ -244,7 +316,7 @@ pub fn crawl_args(args: [str]) -> Result<CrawlArgs, str> {
                             },
                             "--max-depth" => out.plan.limits.max_depth = n,
                             _ => {
-                                if n < MIN_DELAY_MS { return .Err("--delay is in milliseconds and at least $MIN_DELAY_MS") }
+                                if n < MIN_DELAY_MS || n > MAX_DELAY_MS { return .Err("--delay is in milliseconds, from $MIN_DELAY_MS to $MAX_DELAY_MS") }
                                 out.plan.limits.delay_ms = n
                                 out.plan.limits.max_delay_ms = std.num.max(n, out.plan.limits.max_delay_ms)
                             },
@@ -365,6 +437,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let asks = false
     for i in 1..(if command == "crawl" { 1 } else { args.len() }) {
         if asks {
+            if args[i].starts_with("--") { break }
             query = args[i].trim()
             asks = false
         } else if args[i] == "--no-browser" {
@@ -393,7 +466,6 @@ pub fn main() -> u8 needs { std.sys.Host } {
         http.DnsLookup,
         http.Client.Reactor(http.ClientReactorConfig {}),
         http.Client.Decompress(MAX_BODY_BYTES),
-        http.Client.Redirects(http.RedirectConfig { max_redirects: 5 }),
     } {
         let temp = std.test.TempDir.with_prefix("blood-scraper-") catch {
             _ => {
@@ -407,8 +479,8 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let proxy = proxy_set()
         let browser = find_browser()
         if command == "doctor" {
-            doctor(Setup { proxy: proxy, browser: browser, dir: root }) catch { _ => return 1 }
-            return 0
+            let fine = doctor(Setup { proxy: proxy, browser: browser, dir: root }) catch { _ => return 1 }
+            return if fine { 0 } else { 1 }
         }
         let jobs: Vec<(str, Setup)> = []
         for i in 0..urls.len() {

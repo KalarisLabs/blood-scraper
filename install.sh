@@ -10,6 +10,7 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 bin="$HOME/.local/bin/blood-scraper"
 skill=web-research-scrape
 mode=install
+[ "$#" -le 1 ] || { echo "give one option at a time" >&2; exit 2; }
 case "${1:-}" in
   "") ;;
   --dry-run) mode=dry ;;
@@ -62,5 +63,8 @@ cp "$root/src/blood_scraper" "$bin.new"
 mv "$bin.new" "$bin"
 each_target put
 "$bin" version
-"$bin" doctor
+if ! "$bin" doctor; then
+  echo "Installed, but the check above failed, so reading pages will not work yet." >&2
+  exit 1
+fi
 echo "Start a new agent session to load the skill."

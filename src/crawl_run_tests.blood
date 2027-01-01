@@ -93,8 +93,10 @@ test "a closed site and a dead start page are errors, not empty crawls" {
 test "crawl arguments are checked" {
     assert crawl_args([]).is_err()
     assert crawl_args(["--goal"]).is_err()
+    assert crawl_args(["--goal", "--no-browser", "a.test"]).is_err()
     assert crawl_args(["--max-pages", "0", "a.test"]).is_err()
     assert crawl_args(["--delay", "5", "a.test"]).is_err()
+    assert crawl_args(["--delay", "18446744073709551615", "a.test"]).is_err()
     assert crawl_args(["a.test", "b.test"]).is_err()
     assert crawl_args(["--bad", "a.test"]).is_err()
     if crawl_args(["--goal", "rate limits", "--max-pages", "7", "a.test/docs"]) is .Ok(a) {
@@ -104,19 +106,116 @@ test "crawl arguments are checked" {
     } else { assert false }
 }
 
-test "an https page that redirects to its own http address is asked for over https" {
+priv fn sends_to(path: str, to: str) needs { http.ClientStubCtrl } {
+    let headers = http.ClientHeaders.new()
+    headers.set("location", to) catch { _ => return }
+    http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: path.clone() }, 302, move headers, []))
+}
+
+test "redirects stay on https, resolve relative targets and come to an end" {
     provide { http.Client.Stub(.empty()) } {
         let setup = Setup { proxy: false, browser: .None, dir: "/tmp" }
-        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/a" }, .Downgrade { target: "http://site.test/a/" })
+        sends_to("/a", "http://site.test/a/")
         http.ClientStubCtrl.on_get("/a/", 200, page_html("Author", "Born in Ulm.", []))
         assert (capture_http("https://site.test/a", setup)?).url == "https://site.test/a/"
-        for u in asked() { assert u.starts_with("https://") }
-        // A site that always sends us back to http is refused, and not asked for ever.
-        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/x" }, .Downgrade { target: "http://site.test/y" })
-        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/y" }, .Downgrade { target: "http://site.test/x" })
-        let looped: Result<Capture, Failure> = try capture_http("https://site.test/x", setup)
+        sends_to("/docs/x", "y")
+        http.ClientStubCtrl.on_get("/docs/y", 200, "y")
+        assert (capture_http("https://site.test/docs/x", setup)?).url == "https://site.test/docs/y"
+        sends_to("/loop", "/loop")
+        let looped: Result<Capture, Failure> = try capture_http("https://site.test/loop", setup)
         assert looped is .Err(f) && f.fault == .Refused
-        assert asked().len() == 6
+        for u in asked() { assert u.starts_with("https://") }
+        assert (capture_http("https://site.test/a", Setup { follow: false, ..setup })?).next == "https://site.test/a/"
+    }
+}
+
+test "a redirect never leads the crawl where it may not go" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        http.ClientStubCtrl.on_get("/robots.txt", 200, "User-agent: *\nDisallow: /private\n")
+        http.ClientStubCtrl.on_get("/about", 200, page_html("About", "Who we are.", []))
+        http.ClientStubCtrl.on_get("/", 200, page_html("Home", "Welcome.", ["/to-private", "/to-other", "/to-about", "/about"]))
+        sends_to("/to-private", "/private/x")
+        sends_to("/to-other", "https://other.test/")
+        sends_to("/to-about", "/about")
+        let r = run_here(plan_of("", 50))?
+        let urls = asked()
+        assert times(urls, "/private/x") == 0
+        for u in urls { assert u.starts_with("https://site.test/") }
+        // Reached twice, read once.
+        assert times(urls, "/about") == 1
+        let text = report_crawl(plan_of("", 50), r, 10_000)
+        assert text.contains("robots.txt refuses https://site.test/private/x")
+        assert text.contains("leads outside this crawl: https://other.test/")
+        assert text.contains("2 read, 2 failed")
+    }
+}
+
+test "a start page outside the path is refused before any request" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        site()
+        let plan = plan_of("", 5)
+        plan.path_prefix = "/docs"
+        std.sys.Fs.make_dir_all(WORK)?
+        let r: Result<CrawlReport, CrawlRunError> = try run_crawl(plan, [Setup { proxy: false, browser: .None, dir: "/tmp" }])
+        assert r is .Err(.Journal(.BadSeed))
+        assert asked().is_empty()
+    }
+}
+
+test "a crash before the sitemap was read does not lose its pages" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        http.ClientStubCtrl.on_get("/robots.txt", 404, "")
+        http.ClientStubCtrl.on_get("/", 200, page_html("Home", "Welcome.", []))
+        http.ClientStubCtrl.on_get("/only", 200, page_html("Only", "Listed nowhere else.", []))
+        http.ClientStubCtrl.on_get("/sitemap.xml", 200, "<urlset><url><loc>https://site.test/only</loc></url></urlset>")
+        assert run_here(plan_of("", 1))?.rows.len() == 1
+        // As a crash leaves it: the start page is finished and the sitemap is not.
+        std.sys.Fs.remove("$WORK/mapped")?
+        let text = std.sys.Fs.read_text("$WORK/journal")?
+        let kept = std.bytes.Bytes.new()
+        for line in text.split("\n") { if !line.is_empty() && !line.contains("/only") { kept.push_str("$line\n") } }
+        std.sys.Fs.write_atomic("$WORK/journal", kept.view_of())?
+        let r = run_here(plan_of("", 9))?
+        assert r.rows.len() == 2
+        assert r.rows[1].url == "https://site.test/only"
+    }
+}
+
+test "rows that the journal does not know are dropped from the report and the file" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        site()
+        let _ = run_here(plan_of("", 1))?
+        let stray = std.json.encode(PageRow { url: "https://site.test/about", verdict: "ok", reason: "", title: "Stray", landed: "", file: "pages/x.md", match_score: 0, passage: "" })
+        let text = std.sys.Fs.read_text("$WORK/pages.jsonl")?
+        std.sys.write_text("$WORK/pages.jsonl", "$text$stray\n{\"url\":\"https://si")?
+        let r = run_here(plan_of("", 1))?
+        assert r.rows.len() == 1
+        let after = std.sys.Fs.read_text("$WORK/pages.jsonl")?
+        assert after.trim().lines().len() == 1
+        assert !after.contains("Stray")
+    }
+}
+
+test "every request to one host waits for the delay, robots.txt and sitemaps too" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        site()
+        let plan = plan_of("", 50)
+        plan.limits.delay_ms = 1_000
+        let from = now_ms()
+        let _ = run_here(plan)?
+        // The clock only moves when the crawl waits.
+        assert now_ms() - from >= (asked().len() - 1) * 1_000
+    }
+}
+
+test "a partial page is named in the crawl report" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        http.ClientStubCtrl.on_get("/robots.txt", 404, "")
+        http.ClientStubCtrl.on_get("/", 200, page_html("Home", "Welcome.", ["/empty"]))
+        http.ClientStubCtrl.on_get("/empty", 200, "")
+        let text = report_crawl(plan_of("", 5), run_here(plan_of("", 5))?, 10_000)
+        assert text.contains("2 read (1 only in part)")
+        assert text.contains("partial: no text")
     }
 }
 
@@ -129,7 +228,7 @@ test "a crawl that the depth limit cut short says so" {
     provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
         site()
         let plan = plan_of("", 50)
-        plan.limits.max_depth = 1
-        assert report_crawl(plan, run_here(plan)?, 10_000).contains("more than 1 clicks")
+        plan.limits.max_depth = 0
+        assert report_crawl(plan, run_here(plan)?, 10_000).contains("more than 0 clicks")
     }
 }

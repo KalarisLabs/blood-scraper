@@ -256,3 +256,9 @@ test "a longer spelling of an escape does not make a rule more specific in a que
     assert !p.allows("https://a.test/?u=https://bad")
     assert p.allows("https://a.test/?u=https%3A%2F%2Fgood")
 }
+
+test "a query does not change how specific a rule about the path is" {
+    let p = parse_robots(std.bytes.of_str("User-agent: *\nDisallow: /a%2Fb\nAllow: /a*e\n"), "blood-scraper")
+    assert !p.allows("/a%2Fbe")
+    assert !p.allows("/a%2Fbe?v=1")
+}

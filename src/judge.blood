@@ -47,7 +47,9 @@ pub fn judge_status(status: u16, challenged: bool) -> Option<Judgement> {
 priv fn says_missing(title: str) -> bool {
     if has_any(title, ["not found", "error 404"]) { return true }
     for part in title.replace(" - ", "|").replace(" – ", "|").replace(" — ", "|").replace(" · ", "|").replace(":", "|").split("|") {
-        if part.trim().starts_with("404") { return true }
+        let p = part.trim()
+        // "4040 Aluminium Profiles" is a product.
+        if p.starts_with("404") && (p.len() == 3 || !(p.byte(3) >= '0' && p.byte(3) <= '9')) { return true }
     }
     false
 }

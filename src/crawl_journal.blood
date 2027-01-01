@@ -7,7 +7,7 @@
 /// line too, and the file is left as it is.
 namespace blood_scraper
 
-pub const CRAWL_JOURNAL_VERSION: u64 = 2
+pub const CRAWL_JOURNAL_VERSION: u64 = 3
 priv const LINE_HEAD: str = "{\"n\":"
 
 @derive(Eq, Show)
@@ -340,11 +340,11 @@ pub fn Crawl.done(mut c: Crawl, visit: CrawlVisit, now_ms: u64) -> bool needs { 
     let landed = normalize_url(visit.landed) ?? ""
     let landed_host = host_of(visit.landed)
     // The other name leaves the queue before the links come in, so that it does not take the room of one.
-    if waits_unstarted(c.queue, landed) { let _ = record(mut c, mut out, .Skip { url: landed.clone() }) }
+    if waits_unstarted(c.queue, landed) { let _ = record(mut c, mut out, .Alias { url: landed.clone(), of: url.clone() }) }
     let _ = record_links(mut c, mut out, visit.links, page.depth + 1, landed)
     // Last, so that a crash never leaves a finished page with some of its links unrecorded.
     let _ = finish_page(mut c.queue, url, visit.matches, landed, landed_host, now_ms)
-    note(mut c, mut out, .Done { url: url.clone(), matches: visit.matches, landed: move landed, landed_host: move landed_host })
+    note(mut c, mut out, .Done { url: url.clone(), matches: visit.matches, landed: move landed, landed_host: move landed_host, deep: c.queue.deep, full: c.queue.full })
     commit(mut c, out, true)?
     true
 }
