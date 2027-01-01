@@ -279,6 +279,13 @@ pub fn Crawl.add(mut c: Crawl, url: str, depth: u64, score: u64) -> bool needs {
     c.add_all([FoundLink { url: url.clone(), score: score }], depth)? == 1
 }
 
+/// Whether `url` belongs to the crawl and only its length keeps it out.
+pub fn too_long(url: str, scope: CrawlScope) -> bool {
+    if url.len() <= CRAWL_MAX_URL_BYTES { return false }
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return false }
+    scope.any_host || u.host == scope.host
+}
+
 /// `skip` is a URL to leave out, or empty.
 priv fn record_links(mut c: Crawl, mut out: std.bytes.Bytes, links: [FoundLink], depth: u64, skip: str) -> u64 {
     let changed: u64 = 0
@@ -286,6 +293,8 @@ priv fn record_links(mut c: Crawl, mut out: std.bytes.Bytes, links: [FoundLink],
         if normalize_url(link.url) is .Some(url) {
             if url == skip { continue }
             if record(mut c, mut out, .Add { url: url.clone(), depth: depth, score: link.score }) { changed += 1 }
+        } else if too_long(link.url, c.queue.scope) {
+            c.queue.full = true
         }
     }
     changed
@@ -367,6 +376,17 @@ pub fn Crawl.skip(mut c: Crawl, url: str) -> bool needs { std.sys.Fs } fails { C
     if !c.queue.skip(clean) { return false }
     let out = std.bytes.Bytes.new()
     note(mut c, mut out, .Skip { url: clean.clone() })
+    commit(mut c, out, false)?
+    true
+}
+
+/// Put a started page back for a later run. See [[Frontier.put_back]].
+pub fn Crawl.put_back(mut c: Crawl, url: str) -> bool needs { std.sys.Fs } fails { CrawlError } {
+    usable(c)?
+    let .Some(clean) = known_form(c.queue, url) else { return false }
+    if !c.queue.put_back(clean) { return false }
+    let out = std.bytes.Bytes.new()
+    note(mut c, mut out, .Return { url: clean.clone() })
     commit(mut c, out, false)?
     true
 }

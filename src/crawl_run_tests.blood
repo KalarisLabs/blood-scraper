@@ -232,3 +232,108 @@ test "a crawl that the depth limit cut short says so" {
         assert report_crawl(plan, run_here(plan)?, 10_000).contains("more than 0 clicks")
     }
 }
+
+test "a robots.txt that cannot be read keeps the queue for a later run" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        provide { http.Client.Stub(.empty()) } {
+            site()
+            assert run_here(plan_of("", 2))?.queued > 0
+        }
+        // More often than a page may be started, because nothing was asked for.
+        for _ in 0..(CRAWL_PAGE_ATTEMPTS + 1) {
+            provide { http.Client.Stub(.empty()) } {
+                http.ClientStubCtrl.on_get("/robots.txt", 503, "")
+                let r = run_here(plan_of("", 50))?
+                assert r.stopped == .Closed && r.queued > 0 && r.refused == 0
+                assert asked() == ["https://site.test/robots.txt"]
+                let text = report_crawl(plan_of("", 50), r, 10_000)
+                assert text.contains("robots.txt could not be read") && !text.contains("every page")
+            }
+        }
+        provide { http.Client.Stub(.empty()) } {
+            site()
+            let r = run_here(plan_of("", 50))?
+            assert r.stopped == .Empty && r.queued == 0 && r.refused == 1 && r.rows.len() == 4
+        }
+    }
+}
+
+priv fn mapped_site(map: str, status: u16, move body: Vec<u8>) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_get("/robots.txt", 200, "User-agent: *\nSitemap: $map\n")
+    http.ClientStubCtrl.on_get("/", 200, page_html("Home", "Welcome.", []))
+    http.ClientStubCtrl.on_get("/listed", 200, page_html("Listed", "Found in the map.", []))
+    http.ClientStubCtrl.on_bytes(.Get, .Exact { path: "/map" }, status, move body)
+}
+
+test "a packed sitemap is read, and one that cannot be read is reported" {
+    let xml = "<urlset><url><loc>https://site.test/listed</loc></url></urlset>"
+    let long = std.bytes.Bytes.new()
+    long.push_str("<urlset><url><loc>https://site.test/")
+    for _ in 0..3_000 { long.push_byte('a') }
+    long.push_str("</loc></url></urlset>")
+    let cases: Vec<(str, u16, Vec<u8>, bool)> = [
+        ("https://site.test/map", 200, std.compress.gzip.compress(std.bytes.of_str(xml)), false),
+        ("https://site.test/map", 500, [], true),
+        ("https://site.test/map", 404, [], true),
+        ("https://site.test/map", 200, [0xFF, 0xFE, 60, 0, 117, 0], true),
+        ("https://site.test/map", 200, [0x1F, 0x8B, 1, 2, 3], true),
+        ("https://site.test/map", 200, long.view_of().to_vec(), true),
+        ("https://other.test/map", 200, std.bytes.of_str(xml), true),
+    ]
+    for (map, status, body, unread) in cases {
+        provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+            mapped_site(map, status, body.clone())
+            let r = run_here(plan_of("", 50))?
+            assert r.unread == unread
+            assert r.rows.len() == if unread { 1 } else { 2 }
+            assert report_crawl(plan_of("", 50), r, 10_000).contains("sitemap could not be read") == unread
+        }
+    }
+}
+
+test "a page limit does not hide that the sitemap is still unread" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        mapped_site("https://site.test/map", 200, std.bytes.of_str("https://site.test/listed\n"))
+        let _ = run_here(plan_of("", 1))?
+        // What a crash before the sitemap leaves behind.
+        std.sys.Fs.remove("$WORK/mapped")?
+        assert run_here(plan_of("", 1))?.queued == 1
+        assert std.sys.Fs.exists("$WORK/mapped")?
+    }
+}
+
+test "a link that is too long is reported, and one to another site is not" {
+    let long = std.bytes.Bytes.new()
+    for _ in 0..3_000 { long.push_byte('a') }
+    let tail = long.into_str_lossy()
+    for (link, full) in [("/$tail", true), ("https://ads.test/$tail", false)] {
+        provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+            http.ClientStubCtrl.on_get("/robots.txt", 404, "")
+            http.ClientStubCtrl.on_get("/", 200, page_html("Home", "Welcome.", [link.clone()]))
+            assert run_here(plan_of("", 50))?.full == full
+        }
+    }
+}
+
+test "a redirect to a page that failed is not called already read" {
+    provide { http.Client.Stub(.empty()), std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.tasks.PoolTasks, http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, tls.awslc.Live, tls.awslc.Sys } {
+        http.ClientStubCtrl.on_get("/robots.txt", 404, "")
+        http.ClientStubCtrl.on_get("/", 200, page_html("Home", "Welcome.", ["/a", "/b"]))
+        http.ClientStubCtrl.on_get("/a", 500, "")
+        sends_to("/b", "/a")
+        let text = report_crawl(plan_of("", 50), run_here(plan_of("", 50))?, 10_000)
+        assert text.contains("1 read, 2 failed") && text.contains("0 leading to a page already read")
+    }
+}
+
+test "an encoded body is unpacked up to the size limit" {
+    let small = std.compress.gzip.compress(std.bytes.of_str("hello"))
+    assert unpack(small.clone(), "gzip")? == std.bytes.of_str("hello")
+    assert unpack(small, "")?.len() > 5
+    let zeros: Vec<u8> = []
+    for _ in 0..(MAX_BODY_BYTES + 1) { zeros.push(0) }
+    let bomb: Result<Vec<u8>, Failure> = try unpack(std.compress.gzip.compress(zeros), "gzip")
+    assert bomb is .Err(f) && f.fault == .TooLarge
+    let odd: Result<Vec<u8>, Failure> = try unpack([1, 2], "br")
+    assert odd is .Err(_)
+}

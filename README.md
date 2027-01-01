@@ -78,7 +78,7 @@ blood-scraper crawl --goal "crawl delay robots" --path /en/latest --max-pages 30
 
 The crawl follows the links that look closest to the goal, reports the best passages, and saves every page as Markdown. It checks robots.txt before every plain request, redirects included, and waits between requests to the same site. When a page needs the browser, the page's own scripts can load other addresses, as they do for any visitor.
 
-Run the same command again to continue. In our test on a local 1,000-page site, we killed the crawl 13 times. It still saved all 1,000 pages with the right text, and fetched 5 of them twice.
+Run the same command again to continue. If robots.txt cannot be read, the queued pages wait for the next run. In our test on a local 1,000-page site, we killed the crawl 13 times. It still saved all 1,000 pages with the right text, and fetched 5 of them twice.
 
 | Agent | Skill folder | Status |
 |---|---|---|
@@ -145,7 +145,7 @@ Verdicts come from rules, and rules can be wrong. A JavaScript page with a long 
 ## Safety
 
 - Certificate checks are always on.
-- Plain fetches and the browser refuse private and local addresses. One gap remains: a server that changes its DNS answer at the right moment can make the browser send a request to a private address. The answer is never returned.
+- Every way of loading a page refuses private and local addresses. Behind a proxy, the proxy looks up names that your machine does not know. One gap remains: a server that changes its DNS answer at the right moment can make the browser send a request to a private address. The answer is never returned.
 - Text hidden with `hidden` or simple inline styles is left out and counted. Other kinds of hidden text can get through.
 - Page text is marked as untrusted. Prompt injection is still possible.
 - Blocked pages stay blocked. blood-scraper does not try to get past bot checks.

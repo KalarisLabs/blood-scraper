@@ -69,6 +69,8 @@ pub enum StopReason {
     Dry
     /// Nothing is left to fetch.
     Empty
+    /// Every queued page is on a host that was put away. They stay queued for a later run.
+    Closed
 }
 
 @derive(Eq, Show)
@@ -97,6 +99,8 @@ pub enum CrawlEvent {
     Alias { url: str, of: str }
     Fail { url: str }
     Skip { url: str }
+    /// The page was started, but nobody asked for it. It waits as before.
+    Return { url: str }
     Delay { host: str, ms: u64 }
     Limits { limits: CrawlLimits }
     /// The last owner of the journal stopped with pages in progress.
@@ -136,12 +140,14 @@ pub struct Frontier {
     priv dry: u64 = 0
     /// Links were left out because they were too deep.
     pub deep: bool = false
-    /// Links were left out because the queue was full.
+    /// Hosts that this process cannot crawl now. Not replayed: a later process tries them again.
+    priv away: Set<str>
+    /// Links were left out because the queue was full or their URL is too long.
     pub full: bool = false
 }
 
 pub fn Frontier.new(scope: CrawlScope, limits: CrawlLimits) -> Frontier {
-    Frontier { limits: limits, scope: scope.clone(), entries: [], index: std.BTreeMap.new(), hosts: std.BTreeMap.new() }
+    Frontier { limits: limits, scope: scope.clone(), entries: [], index: std.BTreeMap.new(), hosts: std.BTreeMap.new(), away: Set.new() }
 }
 
 /// Every page the queue knows, in the order it was found. Evicted and dropped pages are gone.
@@ -361,6 +367,13 @@ pub fn Frontier.apply(mut f: Frontier, event: CrawlEvent) -> bool {
         },
         .Fail { url } => finish(mut f, url, .Failed),
         .Skip { url } => apply_skip(mut f, url),
+        .Return { url } => {
+            let .Some(i) = index_of(f, url) else { return false }
+            if f.entries[i].state != .Active { return false }
+            f.entries[i].attempts -= 1
+            move_to(mut f, i, .Queued)
+            true
+        },
         .Alias { url, of } => {
             let .Some(i) = index_of(f, url) else { return false }
             if f.entries[i].state != .Queued { return false }
@@ -404,13 +417,21 @@ pub fn Frontier.add(mut f: Frontier, url: str, depth: u64, score: u64) -> bool {
     f.apply(.Add { url: move clean, depth: depth, score: score })
 }
 
+/// Whether a queued page may be started by this process. `again` asks for one that was started before.
+priv fn any_to_start(f: Frontier, again: bool) -> bool {
+    if f.away.is_empty() { return if again { f.interrupted > 0 } else { f.queued > 0 } }
+    for p in f.entries { if p.state == .Queued && (!again || p.attempts > 0) && !f.away.contains(p.host) { return true } }
+    false
+}
+
 /// Why no further page will be started, if that is so now. Interrupted pages are started again first,
 /// so there is no reason to stop while one is queued.
 pub fn Frontier.stop_reason(f: Frontier) -> Option<StopReason> {
-    if f.interrupted > 0 { return .None }
+    if any_to_start(f, true) { return .None }
     if f.done + f.failed + f.active + f.charged >= f.limits.max_pages { return .Some(.Budget) }
     if f.limits.patience > 0 && f.dry >= f.limits.patience { return .Some(.Dry) }
     if f.queued == 0 && f.active == 0 { return .Some(.Empty) }
+    if f.active == 0 && !any_to_start(f, false) { return .Some(.Closed) }
     .None
 }
 
@@ -433,13 +454,14 @@ priv fn retaking(f: Frontier) -> bool {
 /// Start the best page whose host may be asked now. Interrupted pages go first, one at a time.
 pub fn Frontier.take(mut f: Frontier, now_ms: u64) -> CrawlNext {
     // A page that is started again runs alone, and so does the wait for the next one.
-    if retaking(f) || (f.interrupted > 0 && f.active > 0) { return .Idle }
+    let again = any_to_start(f, true)
+    if retaking(f) || (again && f.active > 0) { return .Idle }
     if f.stop_reason() is .Some(why) { return .Stop(why) }
     if f.queued == 0 { return .Idle }
     let best: Option<u64> = .None
     let soonest: u64 = std.u64.MAX
     for i in 0..f.entries.len() {
-        if f.entries[i].state != .Queued || (f.interrupted > 0 && f.entries[i].attempts == 0) { continue }
+        if f.entries[i].state != .Queued || (again && f.entries[i].attempts == 0) || f.away.contains(f.entries[i].host) { continue }
         if best is .Some(b) {
             if !goes_before(f.entries[i], f.entries[b]) { continue }
         }
@@ -450,7 +472,7 @@ pub fn Frontier.take(mut f: Frontier, now_ms: u64) -> CrawlNext {
         }
         best = .Some(i)
     }
-    let .Some(i) = best else { return .Wait { until_ms: soonest } }
+    let .Some(i) = best else { return if !any_to_start(f, false) { .Idle } else { .Wait { until_ms: soonest } } }
     let url = f.entries[i].url.clone()
     let depth = f.entries[i].depth
     let host = f.entries[i].host.clone()
@@ -514,6 +536,14 @@ pub fn Frontier.skip(mut f: Frontier, url: str) -> bool {
             f.hosts.insert(move host, pace)
         }
     }
+    true
+}
+
+/// Put a started page back, because its host cannot be crawled now. This process starts no other page there.
+pub fn Frontier.put_back(mut f: Frontier, url: str) -> bool {
+    let .Some(clean) = known_form(f, url) else { return false }
+    if !f.apply(.Return { url: clean.clone() }) { return false }
+    f.away.insert(host_of(clean))
     true
 }
 

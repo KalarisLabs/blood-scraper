@@ -38,6 +38,7 @@ priv fn is_xml_space(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' || b ==
 /// Add one location. False when the list is full.
 priv fn keep(mut out: Sitemap, raw: [u8]) -> bool {
     let loc = std.text.from_utf8_lossy(raw).trim()
+    if loc.len() > SITEMAP_MAX_LOC_BYTES { out.truncated = true }
     if loc.is_empty() || loc.len() > SITEMAP_MAX_LOC_BYTES { return true }
     if out.locs.len() >= SITEMAP_MAX_URLS {
         out.truncated = true
@@ -56,7 +57,10 @@ priv fn scan_lines(data: [u8], cut: bool, mut out: Sitemap) {
         if cut && stop == data.len() { return }
         let line = data[at..stop]
         at = stop + 1
-        if line.len() > SITEMAP_MAX_LOC_BYTES { continue }
+        if line.len() > SITEMAP_MAX_LOC_BYTES {
+            out.truncated = true
+            continue
+        }
         let text = std.text.from_utf8_lossy(line).trim()
         let lower = std.text.ascii_lower_str(text)
         if !(lower.starts_with("http://") || lower.starts_with("https://")) { continue }
@@ -210,6 +214,7 @@ priv fn scan_xml(data: [u8], mut out: Sitemap) {
             if depth == 0 { continue }
             if taking {
                 taking = false
+                if loc.over { out.truncated = true }
                 if !loc.over && !keep(mut out, loc.text.view_of()) { return }
             }
             open.truncate(depth - 1)

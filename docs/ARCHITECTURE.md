@@ -116,11 +116,11 @@ src/                                  the engine
 - Our own code follows redirects, one at a time. A crawl checks scope, robots.txt and the delay before each one.
 - The browser checks addresses for every request a page makes. It does not apply robots.txt to the page's own scripts.
 - `Session` needs a flag and a list of allowed domains for each run. It never exports cookies.
-- Page text is wrapped in a random marker and labelled untrusted.
+- Page text is wrapped in a marker that never occurs in the text, and labelled untrusted.
 
 ## Open questions
 
 1. **HTML parser.** Blood 0.0.28 has none. The candidates are the parser in our spike, Blood Browser's `html` package, and bsoup. The spike's parser rejects pages that are not UTF-8.
 2. **TLS 1.2.** `curl` covers it for now. We need to test how often it runs.
 3. **Connection cost.** The spike seems to spend about 40 ms of CPU on each new TLS connection. This matters for crawls.
-4. **Long runs.** Nothing has been tested beyond a few hundred requests.
+4. **Long runs.** The longest test is a local crawl of 1,000 pages. Long crawls of real sites have not been tested.

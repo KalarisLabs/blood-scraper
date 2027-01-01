@@ -92,6 +92,7 @@ priv fn taken(mut f: Frontier, now_ms: u64 = 0) -> str {
         .Stop(.Budget) => "budget",
         .Stop(.Dry) => "dry",
         .Stop(.Empty) => "empty",
+        .Stop(.Closed) => "closed",
     }
 }
 

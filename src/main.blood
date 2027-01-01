@@ -148,6 +148,8 @@ pub fn read(url: str, allow: Permissions, setup: Setup) -> Reading
     let trail: Vec<str> = []
     let best = Reading { url: url.clone(), step: .Http, verdict: .Error(.Connect), reason: "not tried" }
     while next_step(attempts, allow) is .Some(step) {
+        // With a proxy set, our own client gave up before it asked anyone.
+        if !attempts.is_empty() && setup.pause_ms > 0 && !(step == .Curl && setup.proxy) { std.sys.Clock.sleep(std.time.millis(setup.pause_ms.to_i64())) }
         let got: Result<Capture, Failure> = try {
             match step {
                 .Http => capture_http(url, setup)?,
@@ -168,12 +170,15 @@ pub fn read(url: str, allow: Permissions, setup: Setup) -> Reading
     best
 }
 
-/// Accept `https` URLs. A bare host gets `https://`, and `http://` is upgraded.
+/// Accept `https` URLs. A bare host gets `https://`, and `http://` is upgraded. The result is the parsed
+/// URL written out again, so that every later step reads the same host in it.
 pub fn clean_url(raw: str) -> Option<str> {
     let s = raw.trim()
     let url = if s.starts_with("https://") { s.clone() } else if s.starts_with("http://") { "https://${s[7..s.len()]}" } else if s.contains("://") || s.starts_with("-") { "" } else { "https://$s" }
-    if url.len() < 9 || url.contains(" ") { return .None }
-    .Some(url)
+    if url.len() < 9 || url.contains(" ") || url.contains("\\") { return .None }
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return .None }
+    if u.scheme != "https" || u.host.is_empty() || !u.userinfo.is_empty() { return .None }
+    .Some(u.href())
 }
 
 /// Cut `text` at a line end at or before `cap` bytes.

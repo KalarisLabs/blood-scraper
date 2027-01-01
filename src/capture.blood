@@ -34,6 +34,8 @@ pub struct Setup {
     pub dir: str
     /// Follow redirects. A crawl does not: it checks each address against its own rules first.
     pub follow: bool = true
+    /// The wait before each further way of getting the same page. A crawl sets it to the host's delay.
+    pub pause_ms: u64 = 0
 }
 
 /// A step that produced no page.
@@ -102,10 +104,28 @@ priv fn redirect_target(status: u16, location: str, at: str) -> str {
     if href.starts_with("https://") { href } else { "" }
 }
 
+/// `url` without the characters that browsers send as they are and Blood's client refuses. The host stays.
+pub fn wire_form(url: str) -> str {
+    let from: u64 = try { url.find("://")? + 3 } catch { std.NotFound { .. } => 0 }
+    while from < url.len() && url.byte(from) != '/' && url.byte(from) != '?' { from += 1 }
+    let out = std.bytes.Bytes.new()
+    out.push_str(url[0..from])
+    let query = false
+    for i in from..url.len() {
+        let b = url.byte(i)
+        if b == '?' { query = true }
+        if b == '|' { out.push_str("%7C") }
+        else if b == '[' && !query { out.push_str("%5B") }
+        else if b == ']' && !query { out.push_str("%5D") }
+        else { out.push_byte(b) }
+    }
+    out.into_str_lossy()
+}
+
 priv fn request_http(url: str, setup: Setup) -> Capture needs { http.Client } fails { Failure } {
     if setup.proxy { fail Failure { fault: .Unsupported, detail: "a proxy is set" } }
     let req = try {
-        http.ClientRequest.get(url)
+        http.ClientRequest.get(wire_form(url))
             .with_header("User-Agent", USER_AGENT)?
             .with_header("Accept", ACCEPT)?
     } catch { _ => fail Failure { fault: .Refused, detail: "bad header" } }
@@ -158,12 +178,30 @@ priv fn checked_addresses(url: str, setup: Setup) -> Option<str> needs { http.Ho
     }
 }
 
-priv fn request_curl(url: str, setup: Setup) -> Capture needs { std.sys.Process, std.sys.Fs, http.HostLookup } fails { Failure } {
+/// The body that curl wrote. An old curl does not stop a body of unknown size at the limit.
+priv fn read_body(file: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
+    let size = try { std.sys.Fs.stat(file)?.len } catch { _ => fail Failure { fault: .Connect, detail: "curl wrote no body" } }
+    if size > MAX_BODY_BYTES { fail Failure { fault: .TooLarge, detail: "the page is larger than $MAX_BODY_BYTES bytes" } }
+    std.sys.Fs.read(file) catch { _ => fail Failure { fault: .Connect, detail: "curl wrote no body" } }
+}
+
+/// Undo the encoding of a response, up to our size limit. curl itself has no limit for this.
+pub fn unpack(move body: Vec<u8>, encoding: str) -> Vec<u8> fails { Failure } {
+    if body.is_empty() || encoding.is_empty() || encoding == "identity" { return body }
+    if encoding != "gzip" && encoding != "x-gzip" { fail Failure { fault: .Format, detail: "the server used an encoding that we did not ask for" } }
+    std.compress.gzip.decompress(body, MAX_BODY_BYTES) catch { _ => fail Failure { fault: .TooLarge, detail: "the page is larger than $MAX_BODY_BYTES bytes, or damaged" } }
+}
+
+priv fn request_curl(raw: str, setup: Setup) -> Capture needs { std.sys.Process, std.sys.Fs, http.HostLookup } fails { Failure } {
+    // curl reads some URLs in its own way, such as `https://a\@b/`. It gets the form that we checked.
+    let u = std.url.parse(raw) catch { std.Malformed { .. } => fail Failure { fault: .Refused, detail: "the URL is malformed" } }
+    if !u.userinfo.is_empty() { fail Failure { fault: .Refused, detail: "the URL holds a user name" } }
+    let url = u.href()
     let pin = checked_addresses(url, setup)?
     let file = std.path.join(setup.dir, "curl-body")
     let cmd = std.sys.command("curl")
     // `-q` first, so that a user's curlrc cannot add `-L` or `-k`. `--globoff` keeps `{a,b}` one URL.
-    for a in ["-q", "-sS", "--globoff", "--proto", "=https", "-m", "15", "--max-filesize", "8388608", "--compressed", "-A", USER_AGENT, "-H", "Accept: $ACCEPT", "-o", file.clone(), "-w", "%{http_code}\n%{redirect_url}\n%header{cf-mitigated}\n%{content_type}\n"] {
+    for a in ["-q", "-sS", "--globoff", "--proto", "=https", "-m", "15", "--max-filesize", "$MAX_BODY_BYTES", "-H", "Accept-Encoding: gzip", "-A", USER_AGENT, "-H", "Accept: $ACCEPT", "-o", file.clone(), "-w", "%{http_code}\n%{redirect_url}\n%header{cf-mitigated}\n%{content_type}\n%header{content-encoding}\n"] {
         std.sys.arg(mut cmd, a)
     }
     if pin is .Some(p) {
@@ -185,7 +223,7 @@ priv fn request_curl(url: str, setup: Setup) -> Capture needs { std.sys.Process,
     }
     let lines = out.stdout.lines()
     let status = (std.num.parse_u64(lines.get(0) ?? "") ?? 0).to_u16()
-    let body = std.sys.Fs.read(file) catch { _ => fail Failure { fault: .Connect, detail: "curl wrote no body" } }
+    let body = unpack(read_body(file)?, std.text.ascii_lower_str((lines.get(4) ?? "").trim()))?
     Capture {
         step: .Curl, url: url.clone(), next: redirect_target(status, lines.get(1) ?? "", url), status: status,
         content_type: lines.get(3) ?? "", challenged: (lines.get(2) ?? "") == "challenge", body: move body,

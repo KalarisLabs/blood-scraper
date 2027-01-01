@@ -69,10 +69,15 @@ test "a PDF is an error, not empty text" {
 }
 
 test "only https URLs get through" {
-    assert clean_url("example.com") == .Some("https://example.com")
+    assert clean_url("example.com") == .Some("https://example.com/")
     assert clean_url("http://example.com/a") == .Some("https://example.com/a")
     assert clean_url("file:///etc/passwd") == .None
     assert clean_url("--dump-dom") == .None
+    // curl and a browser read these differently, so the address check could look at another host than they do.
+    assert clean_url("https://example.com\\@127.0.0.1/admin") == .None
+    assert clean_url("https://example.com@127.0.0.1/admin") == .None
+    assert clean_url("https://0x7f.1/") == .Some("https://127.0.0.1/")
+    assert clean_url("https://de.wikipedia.org/wiki/München") == .Some("https://de.wikipedia.org/wiki/M%C3%BCnchen")
 }
 
 test "output is capped at a line end and says how much is missing" {
@@ -203,4 +208,10 @@ test "a short page still proves that the network works" {
     assert reached(.Partial)
     assert !reached(.Error(.Timeout))
     assert !reached(.Blocked)
+}
+
+test "characters that our client refuses are encoded after the host only" {
+    assert wire_form("https://a.test/x|y[1]?f[a]=b|c") == "https://a.test/x%7Cy%5B1%5D?f[a]=b%7Cc"
+    assert wire_form("https://[2606:4700::1]/a") == "https://[2606:4700::1]/a"
+    assert wire_form("https://a.test") == "https://a.test"
 }
