@@ -121,7 +121,7 @@ We scored text extraction on 276 pages of the public [WebMainBench](https://gith
 
 | Tool | Overall | Text | Code | Tables | Words found | Typical time per page |
 |---|---:|---:|---:|---:|---:|---:|
-| blood-scraper | **0.473** | 0.700 | **0.703** | **0.333** | **97%** | **8 ms** |
+| blood-scraper | **0.467** | 0.698 | **0.703** | **0.320** | **97%** | **8 ms** |
 | Trafilatura 2.0.0 | 0.316 | **0.715** | 0.203 | 0.199 | 78% | 121 ms |
 
 Trafilatura is slightly better on plain text, because it leaves out more of the clutter around an article. It also uses about 30% fewer tokens. The time covers extraction from a saved page, including the start of each program. [`BASELINE.md`](eval/BASELINE.md) has the full results and the commands to repeat them.
