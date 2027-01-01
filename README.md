@@ -164,6 +164,6 @@ blood test
 
 ## License and affiliation
 
-No license has been chosen yet. `src/dom` contains Blood's HTML parser, under [Blood's MIT license](src/dom/LICENSE).
+blood-scraper is under the [MIT license](LICENSE). `src/dom` contains Blood's HTML parser, under [Blood's MIT license](src/dom/LICENSE).
 
 blood-scraper is not affiliated with Anomaly, Context.dev, Blood Browser, or Firecrawl.
