@@ -12,9 +12,19 @@ We tested three local tools on a login page. Two of them returned the form witho
 
 blood-scraper puts a verdict before the text. `login-wall` means that the agent does not have the page. The skill tells the agent to use another source or ask you.
 
+## The model pays for the junk
+
+A harness gives the model a shell, so the model fetches pages the way a person would: `curl`, then `grep`. A modern page is mostly scripts, styles, and menus. On 10 public pages, `curl` and `grep` returned 197,109 tokens to find 10 facts. `blood-scraper read --query` returned 9,406 and found as many of them. The [README has the chart](../README.md#stop-feeding-raw-html-to-your-model).
+
+Those tokens cost money and time. They also fill the context that the model needs for your task.
+
+## It is an extension, so it fits what you have
+
+blood-scraper does not replace your harness or your model. It adds one command to the system and one page of instructions. The output is plain text, so it does not matter which model reads it. If you change harness next month, the engine stays.
+
 ## What "built in" means here
 
-The engine lives on the same machine as the agent, next to its other commands. Four things follow from that.
+The engine lives on the same machine as the agent, next to its other commands. Four more things follow from that.
 
 - **The agent reads the page itself.** Claude Code's WebFetch [usually returns another model's answer about the page](https://code.claude.com/docs/en/tools-reference). blood-scraper returns the page's own words, code blocks, tables, and links.
 - **The page stays on disk.** The agent sees up to 24,000 characters per call and can search the full copy later without another download.
@@ -35,7 +45,7 @@ If your harness reads skills from `~/.claude/skills` or `~/.agents/skills`, [`in
 
 For any other harness:
 
-1. Run `./install.sh` to build the command and put it in `~/.local/bin`.
+1. Run [`install.sh`](../README.md#install) to put the command in `~/.local/bin`.
 2. Let the agent run `blood-scraper` with network access.
 3. Add the text of [`SKILL.md`](../skills/web-research-scrape/SKILL.md) to the agent's instructions.
 4. Ask the agent a question about a page that needs JavaScript, such as `https://quotes.toscrape.com/js/`. The output should start with `verdict: ok`.

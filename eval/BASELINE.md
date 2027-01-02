@@ -26,6 +26,32 @@ To repeat the extraction scores, build the engine, install Trafilatura as shown 
 python3 eval/analysis/split.py held "$PWD/src/blood_scraper extract-stdin" --cache /tmp/u1-scoreboard-cache
 ```
 
+## Tokens for one fact
+
+Measured on 1 January 2027 with the `o200k_base` tokenizer on live pages. Each page has one fact to find. Other tokenizers give other counts, but the order should not change.
+
+| Page | curl | curl and grep | curl, tags removed | blood-scraper, whole page | blood-scraper --query |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [docs.python.org/3/library/json.html](https://docs.python.org/3/library/json.html) | 33,223 | 2,777 | 7,180 | 8,286 | 1,000 |
+| [react.dev/learn](https://react.dev/learn) | 82,249 | 45,518 | 14,222 | 3,622 | 1,185 |
+| [en.wikipedia.org/wiki/Web_scraping](https://en.wikipedia.org/wiki/Web_scraping) | 75,366 | 2,056 | 11,403 | 10,639 | 1,109 |
+| [docs.scrapy.org/en/latest/topics/settings.html](https://docs.scrapy.org/en/latest/topics/settings.html) | 72,504 | 783 | 17,476 | 19,479 | 1,064 |
+| [github.com/python/cpython](https://github.com/python/cpython) | 132,475 | 98,405 | 21,760 | 3,246 | 1,008 |
+| [developer.mozilla.org/en-US/docs/Web/API/AbortController](https://developer.mozilla.org/en-US/docs/Web/API/AbortController) | 41,303 | 4,667 | 16,145 | 433 | 589 |
+| [www.rfc-editor.org/rfc/rfc9309.html](https://www.rfc-editor.org/rfc/rfc9309.html) | 24,923 | 255 | 13,173 | 5,571 | 1,045 |
+| [nodejs.org/api/fs.html](https://nodejs.org/api/fs.html) | 373,726 | 9,790 (missed) | 71,014 | 109,645 | 1,150 (missed) |
+| [kubernetes.io/docs/concepts/workloads/pods](https://kubernetes.io/docs/concepts/workloads/pods/) | 147,319 | 32,750 | 11,137 | 6,709 | 998 |
+| [quotes.toscrape.com/js](https://quotes.toscrape.com/js/) | 1,484 | 108 | 1,138 | 352 | 258 |
+| **Total** | 984,572 | 197,109 | 184,648 | 167,982 | 9,406 |
+| **Pages with the answer** | 10 | 9 | 10 | 10 | 9 |
+
+- "curl and grep" keeps the lines that contain any of the search words. Minified pages have very long lines, so one match can return most of the page.
+- "Tags removed" is what an agent gets with `sed`. Scripts and styles stay in the text.
+- `--query` missed the answer in the Node.js docs. It was in the saved page.
+- The counts are for the whole output. A harness that cuts long output shows the model less, and the answer may be in the part that it cut.
+
+To repeat the test, install `tiktoken` and run `python3 eval/tokens.py src/blood_scraper`.
+
 ## First baseline
 
 The rest of this document describes the first scored engine, `a5e2960`.

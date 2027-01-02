@@ -199,10 +199,19 @@ test "a killed janitor is replaced, under the same rules" {
         let temp = std.test.TempDir.with_prefix("blood-scraper-test-")?
         defer std.test.TempDir.close_quiet(move temp)
         let janitor = janitor_for(profile_in(temp.path(), "mine"))?
-        janitor.abort()
+        // `abort` closes the pipe before it kills, and a closed pipe tells the janitor to clean up.
+        let killer = start_helper("kill -s KILL \"$$1\"", ["${janitor.pid()}"]) catch { e => {
+            janitor.abort()
+            fail e
+        } }
+        finish_launcher(move killer)
+        let dead = has_ended(mut janitor, 5_000_000_000)
         let left = exists(std.path.join(temp.path(), "mine"))
+        janitor.abort()
         finish_janitor(start_janitor(profile_in(temp.path(), "mine"), "make")?, profile_in(temp.path(), "mine"))
-        assert left && !exists(std.path.join(temp.path(), "mine"))
+        assert dead
+        assert left
+        assert !exists(std.path.join(temp.path(), "mine"))
     }
 }
 
@@ -269,8 +278,21 @@ test "a sandboxed frame has no WebRTC, even when its code runs at once" {
         let line = std.bytes.Bytes.new()
         let _ = server.read_stdout_within(mut line, 10_000_000_000)?
         let port = std.num.parse_u64(line.into_str_lossy().trim())?
-        let got = capture_page("http://$TEST_HOST/", Setup { proxy: false, browser: .Some(browser), dir: temp.path() }, .Some(port))?
-        let text = std.text.from_utf8_lossy(got.body)
+        // On a busy machine the browser may not start in time. That says nothing about the frames, so try again.
+        let text = ""
+        let why: Vec<str> = []
+        for _ in 0..3 {
+            let got: Result<Capture, Failure> = try capture_page("http://$TEST_HOST/", Setup { proxy: false, browser: .Some(browser.clone()), dir: temp.path() }, .Some(port))
+            match got {
+                .Ok(c) => {
+                    text = std.text.from_utf8_lossy(c.body)
+                    break
+                },
+                .Err(f) => why.push(f.detail.clone()),
+            }
+        }
+        // When every try failed, the comparison shows the reasons.
+        assert !text.is_empty() || std.text.join(why, "; ") == "loaded"
         assert text.split("rtc-undefined ").len() == 9 && !text.contains("rtc-function")
     }
 }
